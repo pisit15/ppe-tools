@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import QRCode from 'qrcode';
 import { getSupabaseServer } from '@/lib/supabase';
 import { AccessError, assertCompany, assertSameOrigin, requireModuleActor, type ToolsActor } from '@/lib/toolsSession';
 import { FirstAidInputError, allowedKeys, bangkokDate, bool, calendarDate, integer, manualPerson, parseTransaction, readJsonBody, record, text, uuid } from './validation';
 import { FA_ANON_DEPARTMENT, FA_ANON_NAME, FA_ICONS, type FaCountInput, type FaDefaultImage, type FaIcon, type FaItem, type FirstAidEmployee, type PersonSnapshot, type TransactionInput, type TransactionLine } from './types';
 import { normalizeName, parseKeywords, pickDefault, suggestKeyword } from './default-images';
+import { NOTIFY_MAX_PEOPLE, loadNotifySettings, notifyDispense, notifyTest, parsePersonKey, saveNotifySettings } from './notify';
 
 type DB = ReturnType<typeof getSupabaseServer>;
 // Database JSON is normalized at the API boundary; no database record is returned wholesale.
@@ -284,7 +285,23 @@ export async function postFirstAidTransaction(request: NextRequest) {
   const payload = await transactionPayload(db, companyId, input);
   if (input.kind === 'issue') await assertRequesterRule(db, companyId, input.locationId, payload.requester);
   const data = check(await db.rpc('fa_post_transaction', { p_company_id: companyId, p_actor_key: `${actor.accountTable}:${actor.id}`, p_actor_name: actor.displayName, p_idempotency_key: input.idempotencyKey, p_payload: payload, p_public_token_hash: null }));
-  return transactionReceipt(data);
+  const receipt = transactionReceipt(data);
+  if (input.kind === 'issue') queueDispenseNotice(db, companyId, receipt.documentId);
+  return receipt;
+}
+
+/**
+ * The LINE message about a dispense is sent after the answer has gone back, so the person at the cabinet never waits
+ * for LINE. A retried request with the same idempotency key returns the stored document; the message is not repeated
+ * for it, because the log already holds a line for that document.
+ */
+function queueDispenseNotice(db: DB, companyId: string, documentId: string) {
+  const run = async () => {
+    const { data } = await db.from('fa_notify_log').select('id').eq('company_id', companyId).eq('document_id', documentId).limit(1);
+    if (data?.length) return;
+    await notifyDispense(db, companyId, documentId);
+  };
+  try { after(run); } catch { void run(); } // outside a request (tests) there is no `after`
 }
 
 /**
@@ -375,6 +392,7 @@ export async function postPublicFirstAidTransaction(request: NextRequest, token:
   // The page needs only the confirmation. The recorded person is left out: a typed employee code is matched to the
   // register on the server, and echoing the result would turn this open page into a code-to-name lookup.
   const receipt = transactionReceipt(data);
+  queueDispenseNotice(db, location.company_id, receipt.documentId);
   return { documentId: receipt.documentId, lines: receipt.events.length };
 }
 
@@ -400,7 +418,7 @@ async function createMasterRow(db: DB, table: 'fa_items' | 'fa_locations' | 'fa_
 export async function manageFirstAid(request: NextRequest) {
   const { actor, companyId } = await firstAidActor(request, true); const db = getSupabaseServer();
   const body = record(await readJsonBody(request)); const action = text(body.action, 'การดำเนินการ', 40);
-  if (!['location', 'item', 'thresholds', 'settings', 'inspection', 'visit', 'rotate-token', 'image-sign', 'image-from-url', 'image-clear', 'lot-expiry', 'count', 'archive-item', 'archive-location', 'close-opened', 'default-image-add', 'default-image-add-all', 'default-image-update', 'default-image-delete', 'qr-show', 'qr-adopt', 'void-issue', 'void-receive', 'issue-close'].includes(action)) throw new FirstAidInputError('ไม่รองรับการดำเนินการนี้');
+  if (!['location', 'item', 'thresholds', 'settings', 'inspection', 'visit', 'rotate-token', 'image-sign', 'image-from-url', 'image-clear', 'lot-expiry', 'count', 'archive-item', 'archive-location', 'close-opened', 'default-image-add', 'default-image-add-all', 'default-image-update', 'default-image-delete', 'qr-show', 'qr-adopt', 'void-issue', 'void-receive', 'issue-close', 'notify-load', 'notify-save', 'notify-test'].includes(action)) throw new FirstAidInputError('ไม่รองรับการดำเนินการนี้');
   if (action === 'visit' && !actor.isAdmin) throw new AccessError('เฉพาะผู้ดูแลที่มีสิทธิ์ข้อมูลบริการห้องพยาบาล');
   // Authenticated writes initialize only their selected company's configuration.
   check(await db.from('fa_company_settings').upsert({ company_id: companyId }, { onConflict: 'company_id', ignoreDuplicates: true }));
@@ -565,6 +583,23 @@ export async function manageFirstAid(request: NextRequest) {
     const documentId = await scopedRow(db, 'fa_documents', companyId, body.documentId);
     const result = check(await db.rpc('fa_void_receive', { p_company_id: companyId, p_document_id: documentId, p_actor_key: `${actor.accountTable}:${actor.id}`, p_actor_name: actor.displayName, p_reason: text(body.reason, 'เหตุผลที่ยกเลิก', 300) }));
     return { ok: true, already: !!result?.already };
+  }
+  if (action === 'notify-load') { allowedKeys(body, ['action']); return loadNotifySettings(db, companyId); }
+  if (action === 'notify-save') {
+    allowedKeys(body, ['action', 'enabled', 'people']);
+    if (!Array.isArray(body.people) || body.people.length > NOTIFY_MAX_PEOPLE) throw new FirstAidInputError(`เลือกผู้รับได้ไม่เกิน ${NOTIFY_MAX_PEOPLE} คน`);
+    const people = body.people.map(value => { const key = text(value, 'ผู้รับ', 80); if (!parsePersonKey(key)) throw new FirstAidInputError('ผู้รับไม่ถูกต้อง'); return key; });
+    const enabled = bool(body.enabled, false);
+    if (enabled && !people.length) throw new FirstAidInputError('เลือกผู้รับอย่างน้อย 1 คนก่อนเปิดแจ้งเตือน');
+    const chosen = await saveNotifySettings(db, companyId, enabled, people);
+    return { ok: true, people: chosen };
+  }
+  if (action === 'notify-test') {
+    allowedKeys(body, ['action', 'person']);
+    const key = text(body.person, 'ผู้รับ', 80); if (!parsePersonKey(key)) throw new FirstAidInputError('ผู้รับไม่ถูกต้อง');
+    const r = await notifyTest(db, companyId, key);
+    const ok = r.status >= 200 && r.status < 300;
+    return { ok, error: ok ? '' : r.status === 429 ? 'โควตาข้อความ LINE ของเดือนนี้เต็มแล้ว' : r.error ? String(r.error).slice(0, 160) : `LINE ตอบกลับ ${r.status}` };
   }
   if (action === 'issue-close') {
     allowedKeys(body, ['action', 'id', 'note']);

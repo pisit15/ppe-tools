@@ -336,6 +336,54 @@ test('the item form can set the minimum of single points: an explicit point valu
   assert.deepEqual(mins(), [0, 9, 2]);
 });
 
+test('dispense LINE message: what was taken, who, and the point stock with what needs attention first', () => {
+  const { dispenseMessage, parsePersonKey } = load('src/lib/first-aid/notify.ts');
+  const m = dispenseMessage({ company: 'WMP', point: 'ตู้ A', date: '2026-12-02', time: '07:50', who: 'สมชาย · ผลิต',
+    taken: [{ name: 'Paracetamol', quantity: 2, unit: 'เม็ด', uses: false }, { name: 'Counterpain', quantity: 1, unit: 'หลอด', uses: true }],
+    stock: [{ name: 'Zinc', balance: 9, min: 2, unit: 'ขวด', key: 'ok', expiredQty: 0 }, { name: 'Air-X', balance: 1, min: 4, unit: 'เม็ด', key: 'low', expiredQty: 0 }, { name: 'ORS', balance: 0, min: 2, unit: 'ซอง', key: 'out', expiredQty: 0 }] });
+  const flat = JSON.stringify(m);
+  assert.equal(m.type, 'flex');
+  assert.match(m.altText, /^เบิกยา WMP · ตู้ A: Paracetamol 2 เม็ด, Counterpain ใช้ 1 ครั้ง/);
+  assert.ok(flat.includes('ผู้เบิก: สมชาย · ผลิต') && flat.includes('2 ธ.ค. 2026 07:50'));
+  assert.ok(flat.indexOf('ORS') < flat.indexOf('Air-X') && flat.indexOf('Air-X') < flat.indexOf('Zinc')); // out, then low, then fine
+  assert.ok(flat.includes('ต้องดูแล 2 รายการ') && flat.includes('1/4 เม็ด · ต้องเติม') && flat.includes('0/2 ซอง · หมด'));
+  // many items: the list is cut and says how many more
+  const many = dispenseMessage({ company: 'X', point: 'P', date: '2026-12-02', time: '08:00', who: '', taken: [{ name: 'A', quantity: 1, unit: 'เม็ด', uses: false }], stock: Array.from({ length: 22 }, (_, i) => ({ name: `ยา ${String(i).padStart(2, '0')}`, balance: 5, min: 0, unit: 'เม็ด', key: 'ok', expiredQty: 0 })) });
+  assert.ok(JSON.stringify(many).includes('และอีก 7 รายการ') && JSON.stringify(many).includes('ผู้เบิก: ไม่ระบุ'));
+  // recipient keys name an account, never a raw LINE id or another table
+  assert.deepEqual(parsePersonKey('company_users:8f0c2a1e-1111-4111-8111-111111111111'), { source: 'company_users', id: '8f0c2a1e-1111-4111-8111-111111111111' });
+  assert.deepEqual(parsePersonKey('admin_accounts:3'), { source: 'admin_accounts', id: '3' });
+  for (const bad of ['Uabc123', 'ppe_users:1', 'company_users:', 'company_users:1;drop', 'tools_users:' + 'x'.repeat(65)]) assert.equal(parsePersonKey(bad), null, bad);
+});
+
+test('notify settings: the actions accept only account keys, need a person before switching on, and the save keeps only linked accounts of the company', async () => {
+  const save = body => server.manageFirstAid(request('manage', { action: 'notify-save', ...body }));
+  await assert.rejects(save({ enabled: true, people: [] }), /อย่างน้อย 1 คน/);
+  await assert.rejects(save({ enabled: true, people: ['Uabcdef'] }), /ผู้รับไม่ถูกต้อง/);
+  await assert.rejects(save({ enabled: true, people: 'company_users:1' }), error => error.status === 400);
+  await assert.rejects(save({ enabled: true, people: Array.from({ length: 21 }, (_, i) => `company_users:${i}`) }), /ไม่เกิน 20/);
+  await assert.rejects(save({ enabled: true, people: ['company_users:1'], lineGroupId: 'C1' }), /ช่องข้อมูล/);
+  const mine = randomUUID(); const other = randomUUID(); const off = randomUUID();
+  db.tables.fa_company_settings = [{ company_id: 'amt', notify_enabled: false, notify_line_people: [] }];
+  db.tables.line_links = [
+    { line_user_id: 'U1', account_source: 'company_users', account_id: mine, company_id: 'amt' },
+    { line_user_id: 'U2', account_source: 'company_users', account_id: other, company_id: 'other' },
+    { line_user_id: 'U3', account_source: 'company_users', account_id: off, company_id: 'amt' },
+  ];
+  db.tables.company_users = [
+    { id: mine, username: 'nurse', display_name: 'พยาบาล', is_active: true, company_id: 'amt', allowed_modules: ['first-aid'] },
+    { id: other, username: 'x', display_name: 'อื่น', is_active: true, company_id: 'other', allowed_modules: null },
+    { id: off, username: 'gone', display_name: 'ลาออก', is_active: false, company_id: 'amt', allowed_modules: null },
+  ];
+  const r = await save({ enabled: true, people: [`company_users:${mine}`, `company_users:${other}`, `company_users:${off}`] });
+  assert.deepEqual(r.people, [`company_users:${mine}`]);
+  assert.equal(db.tables.fa_company_settings[0].notify_enabled, true);
+  assert.deepEqual(db.tables.fa_company_settings[0].notify_line_people, [`company_users:${mine}`]);
+  const loaded = await server.manageFirstAid(request('manage', { action: 'notify-load' }));
+  assert.deepEqual(loaded.candidates.map(c => c.name), ['พยาบาล']);
+  assert.equal(JSON.stringify(loaded).includes('U1'), false); // the LINE user id never reaches the page
+});
+
 test('a unit cannot change after any lot or movement exists, including zero stock', async () => {
   db.tables.fa_lots[0].quantity = 0;
   const body = { action: 'item', id: ids.item, name: 'Gauze', category: 'เวชภัณฑ์', unit: 'กล่อง', min: 1, trackExpiry: true };
