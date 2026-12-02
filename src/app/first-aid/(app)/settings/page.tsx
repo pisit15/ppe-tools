@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, QrCode } from 'lucide-react';
 import type { FaLocation } from '@/lib/first-aid/types';
 import { ComboInput } from '../../_components/ComboInput';
+import { NotifyCard } from '../../_components/NotifyCard';
 import { ConfirmButton, FA_GREEN, ItemImage, Modal, Spinner, ToastView, VIZ, addDays, balance, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, loadHistory, manage, physicalQty, thaiDate, useFa, useToast } from '../../_components/fa';
 
 const TYPES = ['ตู้ปฐมพยาบาล', 'ห้องพยาบาล', 'กระเป๋าปฐมพยาบาล', 'คลังสำรอง'];
@@ -94,6 +95,8 @@ export default function SettingsPage() {
         {state.archivedItems.length > 0 && <details className="text-sm"><summary className="cursor-pointer text-gray-600">ยาที่ปิดใช้งาน ({state.archivedItems.length})</summary><ul className="mt-2 space-y-1">{state.archivedItems.map(i => <li key={i.id} className="flex items-center gap-2"><ItemImage item={i} size={24} rounded={6} /><span>{i.name}</span><button type="button" className="text-xs underline" onClick={() => manage(company, { action: 'archive-item', id: i.id, active: true }).then(refresh)}>เปิดใช้ใหม่</button></li>)}</ul></details>}
         <ArchiveItemPicker />
       </section>
+
+      <NotifyCard company={company} onDone={(type, msg) => setToast({ type, msg })} />
 
       {isAdmin && (
         <section className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
