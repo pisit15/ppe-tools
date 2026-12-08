@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { AccessError, apiError, assertCompany } from '@/lib/toolsSession';
 import { requireVisitorApprover } from '@/lib/visitor/access';
 import { validateDecision } from '@/lib/visitor/validation';
-import { REQUEST_SELECT, addEvent, batchSiblings, db, decideBatch, sortPersons } from '@/lib/visitor/server';
+import { REQUEST_SELECT, addEvent, batchSiblings, db, decideBatch, settlePendingVehicles, sortPersons } from '@/lib/visitor/server';
 import { notifyDecision } from '@/lib/visitor/notify';
 import type { VisitorEventRow, VisitorRequestDetail, VisitorRequestWithPersons, VisitorStatus } from '@/lib/visitor/types';
 import { VEHICLE_DECISION_LABEL } from '@/lib/visitor/constants';
@@ -71,6 +71,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }).eq('id', row.id);
     if (error) throw error;
     await addEvent(row.id, actorName, EVENT[decision.action], [decision.note, decision.action === 'approve' && decision.conditions ? `เงื่อนไข: ${decision.conditions}` : ''].filter(Boolean).join(' · '));
+    if (decision.action === 'approve') await settlePendingVehicles(row.id, actorName, '');
     let batchCount = 0;
     if (decision.apply_to_batch && row.batch_id && decision.action !== 'vehicles') {
       batchCount = await decideBatch(row.batch_id, row.id, decision.action, actorName, { note: decision.note, conditions: decision.action === 'approve' ? (decision.conditions || '') : undefined, vehicleChoice: decision.vehicles?.length === 1 && decision.vehicles[0].decision !== 'pending' ? decision.vehicles[0].decision : undefined });

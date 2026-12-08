@@ -65,7 +65,7 @@ export type VisitorPersonRow = {
   added_at: string | null;
 };
 
-export type VehicleDecision = 'allowed' | 'pending' | 'outside';
+export type VehicleDecision = 'allowed' | 'pending' | 'outside' | 'guard'; // guard = รปภ. decides at the gate per the request's conditions
 export type VisitorVehicleRow = {
   id: string;
   request_id: string;

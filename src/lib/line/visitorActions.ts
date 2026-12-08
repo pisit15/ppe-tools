@@ -73,6 +73,7 @@ export async function handleVisitorPostback(db: SupabaseClient, scope: GroupScop
         actions: [
           { type: 'postback', label: 'อนุมัติ รถเข้าได้', data: confirmPostback(r.id, 'allowed'), displayText: `อนุมัติ ${r.request_no} รถเข้าได้` },
           { type: 'postback', label: 'อนุมัติ รถจอดนอก', data: confirmPostback(r.id, 'outside'), displayText: `อนุมัติ ${r.request_no} รถจอดนอก` },
+          { type: 'postback', label: 'อนุมัติ รปภ.พิจารณา', data: confirmPostback(r.id, 'guard'), displayText: `อนุมัติ ${r.request_no} รปภ.พิจารณารถ` },
           { type: 'uri', label: 'เปิดในระบบ', uri: 'https://tools.eashe.org/visitor' },
         ] as Json,
       },
@@ -85,14 +86,16 @@ export async function handleVisitorPostback(db: SupabaseClient, scope: GroupScop
       .eq('id', r.id).in('status', ['submitted', 'need_info']);
     if (error) throw error;
     await db.from('visitor_events').insert([{ request_id: r.id, actor, action: 'approved', note: 'อนุมัติจากกลุ่ม LINE' }]);
-    if ((vehicleChoice === 'allowed' || vehicleChoice === 'outside') && pendingVehicles.length) {
-      const { error: vErr } = await db.from('visitor_vehicles').update({ decision: vehicleChoice, decided_by: actor, decided_at: now })
+    if (pendingVehicles.length) {
+      // No explicit choice → the guard decides per the conditions.
+      const choice: VehicleDecision = vehicleChoice === 'allowed' || vehicleChoice === 'outside' || vehicleChoice === 'guard' ? vehicleChoice : 'guard';
+      const { error: vErr } = await db.from('visitor_vehicles').update({ decision: choice, decided_by: actor, decided_at: now })
         .eq('request_id', r.id).eq('decision', 'pending');
       if (vErr) throw vErr;
-      await db.from('visitor_events').insert([{ request_id: r.id, actor, action: 'vehicle_decision', note: `${pendingVehicles.map(v => v.plate).join(', ')}: ${VEHICLE_DECISION_LABEL[vehicleChoice]} (จาก LINE)` }]);
+      await db.from('visitor_events').insert([{ request_id: r.id, actor, action: 'vehicle_decision', note: `${pendingVehicles.map(v => v.plate).join(', ')}: ${VEHICLE_DECISION_LABEL[choice]} (จาก LINE)` }]);
     }
     let more = 0;
-    if (r.batch_id) more = await decideBatch(r.batch_id, r.id, 'approve', actor, { vehicleChoice: vehicleChoice === 'allowed' || vehicleChoice === 'outside' ? vehicleChoice : undefined, source: 'LINE' });
+    if (r.batch_id) more = await decideBatch(r.batch_id, r.id, 'approve', actor, { vehicleChoice: vehicleChoice === 'allowed' || vehicleChoice === 'outside' || vehicleChoice === 'guard' ? vehicleChoice : undefined, source: 'LINE' });
     const updated = await loadRequest(db, r.id);
     const card = updated ? decisionCard(updated, scope.companyName) : text(`อนุมัติ ${r.request_no} แล้ว`);
     return more > 0 ? [card, text(`อนุมัติทั้งชุดแล้ว: อีก ${more} วันในชุดเดียวกันได้รับการอนุมัติด้วย`)] : [card];

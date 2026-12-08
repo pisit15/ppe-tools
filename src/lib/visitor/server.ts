@@ -97,7 +97,7 @@ const BATCH_NEXT = { approve: 'approved', reject: 'rejected', cancel: 'cancelled
  * Applies a decision to the other requests of a multi-day batch (the one already decided is skipped).
  * approve/reject/need_info touch only requests still waiting; cancel also cancels approved days. Returns how many changed.
  */
-export async function decideBatch(batchId: string, exceptId: string, action: keyof typeof BATCH_NEXT, actor: string, opts: { note?: string; conditions?: string; vehicleChoice?: 'allowed' | 'outside'; source?: string } = {}): Promise<number> {
+export async function decideBatch(batchId: string, exceptId: string, action: keyof typeof BATCH_NEXT, actor: string, opts: { note?: string; conditions?: string; vehicleChoice?: 'allowed' | 'outside' | 'guard'; source?: string } = {}): Promise<number> {
   const client = db();
   const statuses = action === 'cancel' ? ['submitted', 'need_info', 'approved'] : ['submitted', 'need_info'];
   const { data, error } = await client.from('visitor_requests').select('id, request_no').eq('batch_id', batchId).neq('id', exceptId).in('status', statuses);
@@ -110,11 +110,22 @@ export async function decideBatch(batchId: string, exceptId: string, action: key
     const { error: uErr } = await client.from('visitor_requests').update(patch).eq('id', r.id);
     if (uErr) throw uErr;
     await addEvent(r.id, actor, BATCH_NEXT[action] === 'need_info' ? 'need_info' : BATCH_NEXT[action], [`ทั้งชุด${opts.source ? ` (${opts.source})` : ''}`, opts.note || ''].filter(Boolean).join(' · '));
-    if (action === 'approve' && opts.vehicleChoice) {
-      await client.from('visitor_vehicles').update({ decision: opts.vehicleChoice, decided_by: actor, decided_at: now }).eq('request_id', r.id).eq('decision', 'pending');
+    // Approving settles every vehicle still "รอ SHE": the chosen outcome, or by default "รปภ. พิจารณาตามเงื่อนไข".
+    if (action === 'approve') {
+      await client.from('visitor_vehicles').update({ decision: opts.vehicleChoice || 'guard', decided_by: actor, decided_at: now }).eq('request_id', r.id).eq('decision', 'pending');
     }
   }
   return rows.length;
+}
+
+/** On approval, vehicles SHE did not decide explicitly fall to the guard ("รปภ. พิจารณาตามเงื่อนไข"). Returns the plates changed. */
+export async function settlePendingVehicles(requestId: string, actor: string, source: string): Promise<string[]> {
+  const { data, error } = await db().from('visitor_vehicles').update({ decision: 'guard', decided_by: actor, decided_at: new Date().toISOString() })
+    .eq('request_id', requestId).eq('decision', 'pending').select('plate');
+  if (error) throw error;
+  const plates = ((data || []) as { plate: string }[]).map(v => v.plate);
+  if (plates.length) await addEvent(requestId, actor, 'vehicle_decision', `${plates.join(', ')}: รปภ. พิจารณาตามเงื่อนไข (ค่าเริ่มต้นเมื่ออนุมัติ${source ? ` · ${source}` : ''})`);
+  return plates;
 }
 
 export async function addEvent(requestId: string, actor: string, action: string, note = '') {

@@ -264,17 +264,17 @@ function DetailDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
             {data.visitor_vehicles.length > 0 && (
               <section>
                 <h4 className="text-sm font-semibold text-gray-700 mb-1 inline-flex items-center gap-1"><Car size={14} />รถที่ขอนำเข้าภายใน ({data.visitor_vehicles.length} คัน)</h4>
-                <p className="text-xs text-gray-500 mb-2">{vehiclePolicyFor(data.purpose).note}</p>
+                <p className="text-xs text-gray-500 mb-2">{vehiclePolicyFor(data.purpose).note}{data.visitor_vehicles.some(v => (vehicleDecisions[v.id] || v.decision) === 'pending') && <> · <span style={{ color: VIZ.primary }}>คันที่ยัง &quot;รอ SHE พิจารณา&quot; ตอนกดอนุมัติ จะกลายเป็น &quot;รปภ. พิจารณาตามเงื่อนไข&quot; — ระบุเงื่อนไขรถในช่องเงื่อนไขด้านล่าง</span></>}</p>
                 <ul className="divide-y divide-gray-100 rounded-lg border border-gray-100">
                   {data.visitor_vehicles.map(v => {
                     const cur = vehicleDecisions[v.id] || v.decision;
-                    const color = (d: VehicleDecision) => (d === 'allowed' ? VIZ.positive : d === 'outside' ? VIZ.neutral : VIZ.secondary);
+                    const color = (d: VehicleDecision) => (d === 'allowed' ? VIZ.positive : d === 'outside' ? VIZ.neutral : d === 'guard' ? VIZ.primary : VIZ.secondary);
                     return (
                       <li key={v.id} className="px-3 py-2 text-sm">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold">{v.plate}</span>{v.province && <span className="text-gray-500">{v.province}</span>}{v.vehicle_type && <span className="text-gray-500">· {v.vehicle_type}</span>}
                           <span className="ml-auto flex rounded-lg border border-gray-200 overflow-hidden text-xs">
-                            {(['allowed', 'pending', 'outside'] as VehicleDecision[]).map(d => (
+                            {(['allowed', 'pending', 'outside', 'guard'] as VehicleDecision[]).map(d => (
                               <button key={d} type="button" disabled={!open || busy} onClick={() => setVehicleDecisions(prev => ({ ...prev, [v.id]: d }))} className="px-2.5 py-1.5 disabled:opacity-60" style={cur === d ? { background: color(d), color: 'white' } : { color: VIZ.lightText }}>{VEHICLE_DECISION_LABEL[d]}</button>
                             ))}
                           </span>

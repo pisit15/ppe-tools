@@ -61,6 +61,7 @@ export async function handleVisitorCallback(db: SupabaseClient, scope: GroupScop
       keyboard: { inline_keyboard: [
         [{ text: '✅ อนุมัติ + รถเข้าภายในได้ทุกคัน', callback_data: `visitor:confirm:${r.id}:allowed` }],
         [{ text: '✅ อนุมัติ + รถจอดลานด้านนอก', callback_data: `visitor:confirm:${r.id}:outside` }],
+        [{ text: '✅ อนุมัติ + รปภ. พิจารณาตามเงื่อนไข', callback_data: `visitor:confirm:${r.id}:guard` }],
         [{ text: 'เปิดในระบบ (ตัดสินรายคัน)', url: 'https://tools.eashe.org/visitor' }],
       ] },
     };
@@ -72,14 +73,15 @@ export async function handleVisitorCallback(db: SupabaseClient, scope: GroupScop
       .eq('id', r.id).in('status', ['submitted', 'need_info']);
     if (error) throw error;
     await db.from('visitor_events').insert([{ request_id: r.id, actor, action: 'approved', note: 'อนุมัติจากกลุ่ม Telegram' }]);
-    if ((vehicleChoice === 'allowed' || vehicleChoice === 'outside') && pendingVehicles.length) {
-      const choice = vehicleChoice as VehicleDecision;
+    if (pendingVehicles.length) {
+      // No explicit choice → the guard decides per the conditions.
+      const choice: VehicleDecision = vehicleChoice === 'allowed' || vehicleChoice === 'outside' || vehicleChoice === 'guard' ? vehicleChoice : 'guard';
       const { error: vErr } = await db.from('visitor_vehicles').update({ decision: choice, decided_by: actor, decided_at: now }).eq('request_id', r.id).eq('decision', 'pending');
       if (vErr) throw vErr;
       await db.from('visitor_events').insert([{ request_id: r.id, actor, action: 'vehicle_decision', note: `${pendingVehicles.map(v => v.plate).join(', ')}: ${VEHICLE_DECISION_LABEL[choice]} (จาก Telegram)` }]);
     }
     let more = 0;
-    if (r.batch_id) more = await decideBatch(r.batch_id, r.id, 'approve', actor, { vehicleChoice: vehicleChoice === 'allowed' || vehicleChoice === 'outside' ? vehicleChoice : undefined, source: 'Telegram' });
+    if (r.batch_id) more = await decideBatch(r.batch_id, r.id, 'approve', actor, { vehicleChoice: vehicleChoice === 'allowed' || vehicleChoice === 'outside' || vehicleChoice === 'guard' ? vehicleChoice : undefined, source: 'Telegram' });
     const updated = await loadRequest(db, r.id);
     return { html: `✅ อนุมัติ ${esc(r.request_no)} แล้ว โดย ${esc(account.displayName)}${more > 0 ? `\nรวมอีก ${more} วันในชุดเดียวกัน` : ''}`, toast: `อนุมัติ ${r.request_no} แล้ว${more > 0 ? ` (+${more} วัน)` : ''}`, approvedRequest: updated || undefined };
   }

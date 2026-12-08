@@ -121,7 +121,7 @@ export function validateDecision(body: unknown): DecisionInput {
   const vehicles = Array.isArray(b.vehicles) ? b.vehicles.map(v => {
     const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
     const id = String(o.id || ''); const decision = String(o.decision || '') as VehicleDecision;
-    if (!/^[0-9a-f-]{36}$/.test(id) || !['allowed', 'pending', 'outside'].includes(decision)) throw bad('สถานะรถไม่ถูกต้อง');
+    if (!/^[0-9a-f-]{36}$/.test(id) || !['allowed', 'pending', 'outside', 'guard'].includes(decision)) throw bad('สถานะรถไม่ถูกต้อง');
     return { id, decision };
   }) : undefined;
   if (action === 'vehicles' && !vehicles?.length) throw bad('ไม่มีรถให้บันทึก');
