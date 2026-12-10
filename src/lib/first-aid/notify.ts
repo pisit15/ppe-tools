@@ -56,7 +56,8 @@ async function linkedAccounts(db: DB, companyId: string): Promise<(NotifyCandida
     }
   }
   for (const source of ['company_users', 'tools_users'] as const) {
-    const { data: rows, error } = await db.from(source).select('id,username,display_name,is_active,company_id,allowed_modules,password').eq('company_id', companyId).eq('is_active', true);
+    // tools_users has no allowed_modules column: those accounts have every module (toolsSession reads a missing list as all).
+    const { data: rows, error } = await db.from(source).select(source === 'company_users' ? 'id,username,display_name,is_active,company_id,allowed_modules,password' : 'id,username,display_name,is_active,company_id,password').eq('company_id', companyId).eq('is_active', true);
     if (error) throw error;
     const mine = ((rows || []) as Row[]).filter(hasFirstAid);
     if (!mine.length) continue;
