@@ -71,10 +71,10 @@ function Overview({ data, loading, reload, open }: { data: FaOverview; loading: 
     return [...map.values()].sort((a, b) => b.count - a.count);
   }, [companies, at]);
   const meds = useMemo(() => {
-    const map = new Map<string, { name: string; lines: number; companies: Set<string> }>();
-    for (const c of companies) for (const x of c.meds) { const key = x.name.trim().toLocaleLowerCase(); const v = map.get(key) || { name: x.name, lines: 0, companies: new Set<string>() }; v.lines += x.lines; v.companies.add(c.short); map.set(key, v); }
+    const map = new Map<string, { name: string; lines: number; inMonth: number; companies: Set<string> }>();
+    for (const c of companies) for (const x of c.meds) { const key = x.name.trim().toLocaleLowerCase(); const v = map.get(key) || { name: x.name, lines: 0, inMonth: 0, companies: new Set<string>() }; v.lines += x.lines; v.inMonth += x.byMonth[at] || 0; v.companies.add(c.short); map.set(key, v); }
     return [...map.values()].sort((a, b) => b.lines - a.lines).slice(0, 8);
-  }, [companies]);
+  }, [companies, at]);
   const refill = companies.flatMap(c => c.refill.map(r => ({ ...r, company: c }))).sort((a, b) => Number(b.out) - Number(a.out) || (a.balance - a.min) - (b.balance - b.min));
   const points = sum(companies.map(c => c.points)); const counted = sum(companies.map(c => c.countedThisMonth));
   const items = sum(companies.map(c => c.items)); const withMin = sum(companies.map(c => c.withMin));
@@ -144,7 +144,7 @@ function Overview({ data, loading, reload, open }: { data: FaOverview; loading: 
         <section className={card}>
           <h2 className={h}>อาการที่พบบ่อย · 12 เดือน</h2>
           <p className={sub}>นับเป็นรายการเบิก · จากอาการที่ผู้เบิกเลือก หรืออนุมานจากยา</p>
-          <Bars rows={health.slice(0, 8).map(x => ({ label: x.label, value: x.count, note: x.inMonth ? `${short.split(' ')[0]} ${fmtInt(x.inMonth)}` : '' }))} color={VIZ.primary} empty="ยังไม่มีการจ่ายยา" />
+          <Bars rows={health.slice(0, 8).map(x => ({ label: x.label, value: x.count, part: x.inMonth }))} partLabel={short.split(' ')[0]} empty="ยังไม่มีการจ่ายยา" />
         </section>
       </div>
 
@@ -160,7 +160,7 @@ function Overview({ data, loading, reload, open }: { data: FaOverview; loading: 
         <section className={card}>
           <h2 className={h}>ยาที่จ่ายมากที่สุด · 12 เดือน</h2>
           <p className={sub}>นับเป็นจำนวนครั้งที่จ่าย · รวมทุกบริษัท</p>
-          <Bars rows={meds.map(x => ({ label: x.name, value: x.lines, note: [...x.companies].slice(0, 3).join(', ') + (x.companies.size > 3 ? ` +${x.companies.size - 3}` : '') }))} color={VIZ.primary} empty="ยังไม่มีการจ่ายยา" />
+          <Bars rows={meds.map(x => ({ label: x.name, value: x.lines, part: x.inMonth, note: [...x.companies].slice(0, 3).join(', ') + (x.companies.size > 3 ? ` +${x.companies.size - 3}` : '') }))} partLabel={short.split(' ')[0]} empty="ยังไม่มีการจ่ายยา" />
         </section>
         <section className={`${card} flex flex-col`}>
           <h2 className={h}>ยาที่ต้องเติม · ทุกบริษัท</h2>
@@ -281,16 +281,32 @@ function ScrollEnd({ children, className = '' }: { children: ReactNode; classNam
   return <div ref={ref} className={`overflow-x-auto print:overflow-visible ${className}`}>{children}</div>;
 }
 
-function Bars({ rows, color, empty }: { rows: { label: string; value: number; note?: string }[]; color: string; empty: string }) {
+/**
+ * Ranked by the 12-month total. The chosen month is the dark part of the same bar and has its own column of numbers,
+ * so "how much of this was this month" is read off the bar rather than from a note beside the label.
+ */
+function Bars({ rows, partLabel, empty }: { rows: { label: string; value: number; part: number; note?: string }[]; partLabel: string; empty: string }) {
   if (rows.length === 0) return <p className="mt-3 text-sm text-gray-600">{empty}</p>;
   const max = Math.max(...rows.map(r => r.value), 1);
+  const cols = 'grid grid-cols-[minmax(0,1fr)_2.75rem_3.25rem] items-end gap-x-2';
   return (
-    <ul className="mt-3 space-y-2.5 print:space-y-1.5">{rows.map((r, i) => (
-      <li key={r.label} className="grid grid-cols-[minmax(0,1fr)_2.75rem] items-center gap-2 text-sm">
-        <span className="min-w-0"><span className="flex items-baseline gap-2"><span className="truncate text-gray-800">{r.label}</span>{r.note && <span className="shrink-0 text-xs text-gray-500">{r.note}</span>}</span>
-          <span className="mt-1 block h-2 rounded-full bg-gray-100"><span className="block h-full rounded-full" style={{ width: `${Math.max(3, Math.round((r.value / max) * 100))}%`, background: color, opacity: i === 0 ? 1 : 0.72 }} /></span></span>
-        <b className="text-right tabular-nums text-gray-900">{fmtInt(r.value)}</b>
-      </li>))}</ul>
+    <div className="mt-3">
+      <div className={`${cols} border-b border-gray-100 pb-1.5 text-[11px] font-medium`}>
+        <span className="flex flex-wrap items-center gap-x-3 font-normal text-gray-600">
+          <span className="inline-flex items-center gap-1.5"><i className="inline-block h-2 w-3 rounded-sm" style={{ background: VIZ.primary }} />{partLabel}</span>
+          <span className="inline-flex items-center gap-1.5"><i className="inline-block h-2 w-3 rounded-sm" style={{ background: `${VIZ.primary}55` }} />เดือนอื่นใน 12 เดือน</span>
+        </span>
+        <span className="text-right" style={{ color: VIZ.primary }}>{partLabel}</span>
+        <span className="text-right text-gray-600">12 เดือน</span>
+      </div>
+      <ul className="mt-2 space-y-2.5 print:space-y-1.5">{rows.map(r => { const total = Math.max(3, (r.value / max) * 100); const part = r.value ? Math.min(100, (r.part / r.value) * 100) : 0; return (
+        <li key={r.label} className={`${cols} text-sm`}>
+          <span className="min-w-0"><span className="flex items-baseline gap-2"><span className="truncate text-gray-800">{r.label}</span>{r.note && <span className="shrink-0 text-xs text-gray-500">{r.note}</span>}</span>
+            <span className="mt-1 block h-2.5 rounded-full bg-gray-100"><span className="flex h-full overflow-hidden rounded-full" style={{ width: `${total}%`, background: `${VIZ.primary}55` }}>{r.part > 0 && <span className="h-full" style={{ width: `${part}%`, minWidth: 4, background: VIZ.primary }} />}</span></span></span>
+          <b className="text-right tabular-nums" style={{ color: r.part ? VIZ.primary : VIZ.muted, fontWeight: r.part ? 700 : 400 }}>{r.part ? fmtInt(r.part) : '–'}</b>
+          <span className="text-right font-semibold tabular-nums text-gray-900">{fmtInt(r.value)}</span>
+        </li>); })}</ul>
+    </div>
   );
 }
 
