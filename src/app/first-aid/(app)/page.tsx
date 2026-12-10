@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Pencil, Plus, Search } from 'lucide-react';
 import type { FaEvent, FaItem, FaLot } from '@/lib/first-aid/types';
-import { Bar, Chip, ConfirmButton, Drawer, ItemImage, itemSub, KIND_LABEL, STATUS_COLOR, Spinner, Stat, StatusBadge, ToastView, VIZ, FA_GREEN, balance, btnPrimary, btnSecondary, daysUntil, expiredLots, expiryDays, fmtInt, itemStatus, loadHistory, manage, pendingLots, personLabel, physicalQty, relativeDays, shiftPeriod, statusLabel, thaiDate, type ItemStatus, type ItemStatusKey, useFa, useToast, usableLots, currentPeriod, thaiPeriod, addDays, errMsg, minFor } from '../_components/fa';
+import { Bar, Chip, ConfirmButton, Drawer, ItemImage, itemSub, KIND_LABEL, STATUS_COLOR, Spinner, Stat, StatusBadge, ToastView, VIZ, FA_GREEN, balance, btnPrimary, btnSecondary, daysUntil, expiredLots, expiryDays, fmtInt, itemStatus, loadHistory, manage, openedContainers, pendingLots, personLabel, physicalQty, relativeDays, shiftPeriod, statusLabel, thaiDate, type ItemStatus, type ItemStatusKey, useFa, useToast, usableLots, currentPeriod, thaiPeriod, addDays, errMsg, minFor } from '../_components/fa';
 import { DispenseModal, LotExpiryModal, WriteOffModal } from '../_components/actions';
 import { ItemFormModal } from '../_components/ItemForm';
 import { SetupChecklist, TodoBox } from '../_components/HomePanels';
@@ -86,6 +86,16 @@ export default function ItemsPage() {
   const tableBtn = 'rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 whitespace-nowrap';
   const cardBtn = 'inline-flex h-10 shrink-0 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 whitespace-nowrap';
   /** The one next step for a row: fix its date, write it off, dispense it, or receive more. Same on the table and on the phone cards. */
+  /**
+   * Shared bottles: the balance counts sealed bottles only, so an opened one is shown under it ("+ เปิดใช้อยู่ 1 ขวด"):
+   * that is why a "0" can still be dispensed. A bottle past its open life is shown in red as one to throw away.
+   */
+  const openNote = (item: FaItem, st: ItemStatus) => {
+    if (item.dispenseMode !== 'shared' || !st.opened) return null;
+    const open = openedContainers(state, item.id, scope); const live = open.filter(o => !o.expired);
+    const soonest = live[0] || open[0];
+    return <span className="block text-xs leading-snug" style={{ color: live.length ? FA_GREEN : VIZ.accent }}>{live.length ? `+ เปิดใช้อยู่ ${fmtInt(live.length)} ${item.unit}` : `ขวดที่เปิดเกินกำหนด ${fmtInt(open.length)} ${item.unit} — ทิ้ง`}{soonest?.until && live.length ? <span className="text-gray-500"> · ถึง {thaiDate(soonest.until, { short: true })}</span> : null}</span>;
+  };
   const action = (item: FaItem, st: ItemStatus, cls: string) =>
     st.key === 'pending' ? <button type="button" className={cls} onClick={() => { const lot = pendingLots(state, item.id, scope)[0]; if (lot) setLotEdit({ lot, item }); }}>ระบุวันที่</button>
       : item.dispenseMode === 'fixed' && st.key === 'expired' ? <button type="button" className={cls} onClick={() => { const lot = expiredLots(state, item.id, scope)[0]; if (lot) setLotEdit({ lot, item }); }}>ต่อวันครบกำหนด</button>
@@ -146,7 +156,7 @@ export default function ItemsPage() {
               <button type="button" onClick={() => setSelected(item.id)} className="flex w-full items-start gap-3 px-3 pt-3 text-left" aria-label={`ดูรายละเอียด ${item.name}`}>
                 <ItemImage item={item} size={48} rounded={10} />
                 <span className="min-w-0 flex-1"><span className="block break-words font-semibold leading-snug text-gray-900">{item.name}</span><span className="mt-0.5 block truncate text-xs text-gray-600">{itemSub(item)}{item.dispenseMode === 'fixed' ? ' · ประจำจุด' : item.dispenseMode === 'shared' ? ' · แบ่งใช้' : ''}</span></span>
-                <span className="shrink-0 text-right"><span className="block whitespace-nowrap text-xl font-semibold leading-tight tabular-nums" style={{ color: st.key === 'out' || st.key === 'expired' ? VIZ.accent : st.key === 'low' ? '#9a5410' : VIZ.text }}>{fmtInt(st.balance)} <span className="text-xs font-normal text-gray-600">{item.unit}</span></span><span className="mt-1 block"><StatusBadge status={st.key} item={item} /></span></span>
+                <span className="shrink-0 text-right"><span className="block whitespace-nowrap text-xl font-semibold leading-tight tabular-nums" style={{ color: st.key === 'out' || st.key === 'expired' ? VIZ.accent : st.key === 'low' ? '#9a5410' : VIZ.text }}>{fmtInt(st.balance)} <span className="text-xs font-normal text-gray-600">{item.unit}</span></span>{openNote(item, st)}<span className="mt-1 block"><StatusBadge status={st.key} item={item} /></span></span>
               </button>
               <div className="flex items-end gap-2 px-3 pb-3 pt-2">
                 <span className="min-w-0 flex-1 text-xs leading-relaxed text-gray-600">{notes.map((n, i) => <span key={i}>{i > 0 && ' · '}{n}</span>)}</span>
@@ -176,7 +186,7 @@ export default function ItemsPage() {
                   <td className="px-3 py-1.5"><div className="flex items-center gap-2.5"><ItemImage item={item} size={34} rounded={8} /><div className="min-w-0"><div className="font-semibold text-gray-900 truncate">{item.name}</div><div className="text-xs text-gray-500 truncate">{itemSub(item)} · {item.unit}{item.dispenseMode === 'fixed' ? ' · ประจำจุด' : item.dispenseMode === 'shared' ? ' · แบ่งใช้' : ''}</div></div></div></td>
                   <td className="px-2 py-2 text-gray-500 hidden lg:table-cell">{item.category}</td>
                   {locations.length > 1 && locations.map(l => { const b = balance(state, item.id, l.id); return <td key={l.id} className="px-2 py-2 text-right tabular-nums hidden md:table-cell" style={{ color: b === 0 ? VIZ.neutral : VIZ.text }}>{b === 0 ? '—' : fmtInt(b)}</td>; })}
-                  <td className="px-2 py-2 text-right tabular-nums">{/* number and unit sit in two fixed slots so the numbers line up down the column whatever the unit */}<div className="flex items-baseline justify-end gap-1.5"><b style={{ color: st.key === 'out' || st.key === 'expired' ? VIZ.accent : st.key === 'low' ? VIZ.secondary : VIZ.text }}>{fmtInt(st.balance)}</b><span className="w-[2.625rem] shrink-0 truncate text-left text-xs text-gray-500" title={item.unit}>{item.unit}</span></div>{st.expiredQty > 0 && <div className="text-xs" style={{ color: VIZ.accent }}>+{fmtInt(st.expiredQty)} หมดอายุ</div>}{st.pendingQty > 0 && <div className="text-xs text-gray-500">+{fmtInt(st.pendingQty)} {item.dispenseMode === 'fixed' ? 'รอวันครบกำหนด' : 'รอวันหมดอายุ'}</div>}{st.opened && <div className="text-xs" style={{ color: st.opened.expired ? VIZ.accent : VIZ.lightText }}>{st.opened.expired ? 'ขวดที่เปิดเกินกำหนด' : 'เปิดใช้อยู่'}{st.opened.until ? ` · ถึง ${thaiDate(st.opened.until, { short: true })}` : ''}</div>}<Bar value={st.balance} max={st.min} color={STATUS_COLOR[st.key === 'pending' ? 'ok' : st.key]} /></td>
+                  <td className="px-2 py-2 text-right tabular-nums">{/* number and unit sit in two fixed slots so the numbers line up down the column whatever the unit */}<div className="flex items-baseline justify-end gap-1.5"><b style={{ color: st.key === 'out' || st.key === 'expired' ? VIZ.accent : st.key === 'low' ? VIZ.secondary : VIZ.text }}>{fmtInt(st.balance)}</b><span className="w-[2.625rem] shrink-0 truncate text-left text-xs text-gray-500" title={item.unit}>{item.unit}</span></div>{st.expiredQty > 0 && <div className="text-xs" style={{ color: VIZ.accent }}>+{fmtInt(st.expiredQty)} หมดอายุ</div>}{st.pendingQty > 0 && <div className="text-xs text-gray-500">+{fmtInt(st.pendingQty)} {item.dispenseMode === 'fixed' ? 'รอวันครบกำหนด' : 'รอวันหมดอายุ'}</div>}{openNote(item, st)}<Bar value={st.balance} max={st.min} color={STATUS_COLOR[st.key === 'pending' ? 'ok' : st.key]} /></td>
                   <td className="px-2 py-2 text-right tabular-nums text-gray-500 hidden sm:table-cell">{st.min || '—'}</td>
                   <td className="px-2 py-2 hidden sm:table-cell" style={{ color: expC }}>{!item.trackExpiry ? <span className="text-gray-500">ไม่ติดตาม</span> : st.nearest ? <><span className="whitespace-nowrap">{thaiDate(st.nearest.expiry)}</span>{d !== null && d <= 90 && <div className="text-xs whitespace-nowrap">{relativeDays(st.nearest.expiry)}</div>}</> : st.pendingQty > 0 ? <span className="text-gray-500">ยังไม่ระบุ</span> : <span className="text-gray-500">—</span>}</td>
                   <td className="px-2 py-2"><StatusBadge status={st.key} item={item} /></td>
