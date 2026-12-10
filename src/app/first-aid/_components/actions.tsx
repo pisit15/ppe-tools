@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { WRITE_OFF_REASONS, type FaEvent, type FaItem, type FaLot } from '@/lib/first-aid/types';
-import { FA_GREEN, ItemImage, itemSub, Modal, Stepper, VIZ, balance, bangkokToday, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, manage, personLabel, physicalQty, postTransaction, thaiDate, useFa } from './fa';
+import { WRITE_OFF_REASONS, type FaEvent, type FaItem, type FaLot, type TransactionLine } from '@/lib/first-aid/types';
+import { FA_GREEN, ItemImage, itemSub, Modal, Stepper, VIZ, balance, bangkokToday, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, manage, openedContainers, personLabel, physicalQty, postTransaction, thaiDate, useFa } from './fa';
 import { ThaiDateInput } from './ThaiDateInput';
 
 const REASONS = ['ปวดหัว / ไข้', 'ปวดท้อง / ท้องเสีย', 'คลื่นไส้', 'แพ้ / คัน', 'ปวดเมื่อย', 'บาดแผล', 'อื่น ๆ'];
@@ -15,9 +15,12 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
   const [locationId, setLocationId] = useState('');
   const [qty, setQty] = useState(1); const [who, setWho] = useState(''); const [dept, setDept] = useState(''); const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  // Shared bottles (Betadine scrub 500 ml…): a dispense is normally a use from the opened bottle, which leaves stock alone.
+  // 'open' takes a new bottle out of stock and records the first use; 'stock' hands over whole sealed bottles.
+  const [mode, setMode] = useState<'' | 'use' | 'open' | 'stock'>('');
   useEffect(() => {
     if (!item) return;
-    setQty(1); setNote(''); setErr('');
+    setQty(1); setNote(''); setErr(''); setMode('');
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(WHO_KEY) : null;
     if (saved) { try { const v = JSON.parse(saved) as { who: string; dept: string }; setWho(v.who || ''); setDept(v.dept || ''); } catch { /* ignore */ } }
     const preferred = defaultLocation || (scope !== 'all' ? scope : '');
@@ -26,37 +29,54 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
   }, [item, locations, scope, state, defaultLocation]);
   if (!item || !state) return null;
   const avail = balance(state, item.id, locationId);
+  const shared = item.dispenseMode === 'shared';
+  const op = shared ? openedContainers(state, item.id, locationId)[0] || null : null;
+  const inUse = !!op && !op.expired;
+  const how = !shared ? 'stock' : mode || (inUse ? 'use' : 'open');
+  const takes = how === 'use' ? 0 : how === 'open' ? 1 : qty; // bottles leaving stock
+  const lines: TransactionLine[] = how === 'use' ? [{ itemId: item.id, quantity: qty, usage: 'use' }]
+    : how === 'open' ? [{ itemId: item.id, quantity: 1, usage: 'open' }, { itemId: item.id, quantity: qty, usage: 'use' }]
+    : [{ itemId: item.id, quantity: qty }];
+  const blocked = how === 'use' ? !inUse : avail < takes || avail === 0;
+  const summary = how === 'use' ? `ใช้ ${fmtInt(qty)} ครั้ง` : how === 'open' ? `เปิดขวดใหม่ · ใช้ ${fmtInt(qty)} ครั้ง` : `จ่าย ${fmtInt(qty)} ${item.unit}`;
   async function save() {
     if (!item) return;
-    if (qty > avail) { setErr(`คงเหลือที่จุดนี้ ${fmtInt(avail)} ${item.unit}`); return; }
+    if (takes > avail) { setErr(`คงเหลือที่จุดนี้ ${fmtInt(avail)} ${item.unit}`); return; }
+    if (how === 'use' && !inUse) { setErr('ยังไม่มีขวดที่เปิดอยู่ — เลือก “เปิดขวดใหม่”'); return; }
     if (locations.find(l => l.id === locationId)?.requireRequester && !who.trim()) { setErr('จุดนี้ต้องระบุชื่อผู้เบิกยา'); return; }
     setBusy(true); setErr('');
     try {
-      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines: [{ itemId: item.id, quantity: qty }], note: note.trim(), ...(who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
+      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, note: note.trim(), ...(who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
       window.localStorage.setItem(WHO_KEY, JSON.stringify({ who: '', dept: dept.trim() }));
-      await refresh(); onDone(`จ่าย ${item.name} ${fmtInt(qty)} ${item.unit} แล้ว`); onClose();
+      await refresh(); onDone(`${item.name}: ${summary} แล้ว`); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
-  const after = avail - qty; const min = state.thresholds.find(t => t.itemId === item.id && t.locationId === locationId)?.min ?? item.min;
+  const after = avail - takes; const min = state.thresholds.find(t => t.itemId === item.id && t.locationId === locationId)?.min ?? item.min;
   return (
-    <Modal open={!!item} onClose={onClose} title="จ่ายยา" size="sm" footer={<div className="flex gap-2"><button type="button" className={btnSecondary} onClick={onClose}>ยกเลิก</button><button type="button" className={`${btnPrimary} flex-1`} style={{ background: FA_GREEN }} disabled={busy || avail === 0} onClick={() => void save()}>{busy ? 'กำลังบันทึก…' : `บันทึก · จ่าย ${fmtInt(qty)} ${item.unit}`}</button></div>}>
+    <Modal open={!!item} onClose={onClose} title="จ่ายยา" size="sm" footer={<div className="flex gap-2"><button type="button" className={btnSecondary} onClick={onClose}>ยกเลิก</button><button type="button" className={`${btnPrimary} flex-1`} style={{ background: FA_GREEN }} disabled={busy || blocked} onClick={() => void save()}>{busy ? 'กำลังบันทึก…' : `บันทึก · ${summary}`}</button></div>}>
       <div className="flex items-center gap-3 mb-4"><ItemImage item={item} size={56} rounded={12} /><div className="min-w-0"><div className="font-semibold text-lg text-gray-900 leading-tight">{item.name}</div><div className="text-sm text-gray-500">{itemSub(item)}</div></div></div>
       {locations.length > 1 && (
         <div className="mb-3"><label className={labelClass} htmlFor="dm-loc">จ่ายจากจุด</label>
           <select id="dm-loc" className={inputClass} value={locationId} onChange={e => setLocationId(e.target.value)}>{locations.map(l => <option key={l.id} value={l.id}>{l.name} · คงเหลือ {fmtInt(balance(state, item.id, l.id))}</option>)}</select></div>
       )}
+      {shared && (
+        <div className="mb-3" role="radiogroup" aria-label="วิธีใช้">
+          <div className="grid grid-cols-3 gap-1.5">{([['use', 'ใช้จากขวดที่เปิด', !inUse], ['open', 'เปิดขวดใหม่', avail === 0], ['stock', 'ให้ไปทั้งขวด', avail === 0]] as const).map(([k, label, off]) => (
+            <button key={k} type="button" role="radio" aria-checked={how === k} disabled={off} onClick={() => { setMode(k); setQty(1); }} className={`min-h-11 rounded-lg border px-2 text-sm font-medium disabled:opacity-40 ${how === k ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={how === k ? { background: FA_GREEN } : undefined}>{label}</button>))}</div>
+          <p className="mt-1.5 text-xs text-gray-600">{how === 'use' ? `ไม่ตัดสต็อก · นับจำนวนครั้งที่ใช้${op?.until ? ` · ขวดที่เปิดใช้ได้ถึง ${thaiDate(op.until)}` : ''}` : how === 'open' ? `ตัดสต็อก 1 ${item.unit} เป็นขวดที่เปิดใช้ แล้วนับการใช้ครั้งนี้${op?.expired ? ' · ขวดเดิมเกินกำหนดแล้ว' : inUse ? ' · ขวดเดิมจะถือว่าหมด' : ''}` : `ตัดสต็อกตามจำนวน${item.unit} — ใช้เมื่อให้ทั้งขวดที่ยังไม่เปิดไปเลย`}</p>
+        </div>)}
       <div className="flex items-center justify-between mb-3">
-        <span className="text-sm text-gray-600">จำนวน</span>
-        <div className="flex items-center gap-2"><Stepper value={qty} onChange={setQty} max={Math.max(1, avail)} size={44} /><span className="text-sm text-gray-500">{item.unit}</span></div>
+        <span className="text-sm text-gray-600">{how === 'stock' ? 'จำนวน' : 'จำนวนครั้งที่ใช้'}</span>
+        <div className="flex items-center gap-2"><Stepper value={qty} onChange={setQty} max={how === 'stock' ? Math.max(1, avail) : 99} size={44} /><span className="text-sm text-gray-500">{how === 'stock' ? item.unit : 'ครั้ง'}</span></div>
       </div>
-      <div className="flex flex-wrap gap-1.5 mb-3">{[1, 2, 4, 6, 10].map(n => <button key={n} type="button" onClick={() => setQty(Math.min(n, Math.max(1, avail)))} className={`rounded-full border px-3 py-1 text-sm ${qty === n ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={qty === n ? { background: FA_GREEN } : undefined}>{n}</button>)}</div>
+      <div className="flex flex-wrap gap-1.5 mb-3">{[1, 2, 4, 6, 10].map(n => <button key={n} type="button" onClick={() => setQty(how === 'stock' ? Math.min(n, Math.max(1, avail)) : n)} className={`rounded-full border px-3 py-1 text-sm ${qty === n ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={qty === n ? { background: FA_GREEN } : undefined}>{n}</button>)}</div>
       <div className="grid grid-cols-2 gap-2 mb-2">
         <div><label className={labelClass} htmlFor="dm-who">ผู้เบิกยา {locations.find(l => l.id === locationId)?.requireRequester ? <span style={{ color: VIZ.accent }}>*</span> : <span className="font-normal text-gray-500">(ไม่บังคับ)</span>}</label><input id="dm-who" className={inputClass} value={who} onChange={e => setWho(e.target.value)} placeholder="ชื่อ หรือรหัส" /></div>
         <div><label className={labelClass} htmlFor="dm-dept">แผนก</label><input id="dm-dept" list="fa-depts" className={inputClass} value={dept} onChange={e => setDept(e.target.value)} placeholder="เช่น ผลิต" /><datalist id="fa-depts">{state.departments.map(d => <option key={d} value={d} />)}</datalist></div>
       </div>
       <div className="flex flex-wrap gap-1.5 mb-3">{REASONS.map(r => <button key={r} type="button" onClick={() => setNote(n => (n === r ? '' : r))} className={`rounded-full border px-3 py-1 text-sm ${note === r ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={note === r ? { background: FA_GREEN } : undefined}>{r}</button>)}</div>
       <input className={inputClass} value={note} onChange={e => setNote(e.target.value)} placeholder="อาการ / หมายเหตุ (ไม่บังคับ)" aria-label="หมายเหตุ" />
-      <p className="mt-3 text-xs" style={{ color: after < min ? VIZ.secondary : VIZ.lightText }}>{avail === 0 ? 'จุดนี้ไม่มีของพร้อมจ่าย' : `หลังจ่ายเหลือ ${fmtInt(after)} ${item.unit}${after < min ? ` · ต่ำกว่าขั้นต่ำ ${fmtInt(min)}` : ''}`}</p>
+      <p className="mt-3 text-xs" style={{ color: after < min ? VIZ.secondary : VIZ.lightText }}>{how === 'use' ? (inUse ? `สต็อกยังเหลือ ${fmtInt(avail)} ${item.unit} (ไม่รวมขวดที่เปิดอยู่)` : 'ยังไม่มีขวดที่เปิดอยู่ที่จุดนี้') : avail === 0 ? 'จุดนี้ไม่มีของพร้อมจ่าย' : `หลังบันทึกเหลือ ${fmtInt(after)} ${item.unit}${after < min ? ` · ต่ำกว่าขั้นต่ำ ${fmtInt(min)}` : ''}`}</p>
       {err && <p className="mt-2 text-sm" style={{ color: VIZ.accent }}>{err}</p>}
     </Modal>
   );
