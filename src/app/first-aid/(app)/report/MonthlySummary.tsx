@@ -93,7 +93,7 @@ export function MonthlySummary({ state, scope, period, events, prev, locName }: 
   const notes: { tone: string; text: string }[] = [];
   notes.push({ tone: VIZ.primary, text: data.tickets === 0 ? `ยังไม่มีการจ่ายยาใน${thaiPeriod(period, true)}` : `จ่ายยา ${fmtInt(data.tickets)} ใบ ให้ ${fmtInt(data.head.people)} คน${base ? ` — ${same ? `ช่วงเดียวกันของ ${prevShort}` : 'เดือนก่อน'} ${fmtInt(base.tickets)} ใบ ${fmtInt(base.people)} คน` : ''}` });
   if (data.groups[0] && data.illnessTotal >= 3) notes.push({ tone: VIZ.primary, text: `อาการที่พบมากที่สุดคือ ${data.groups[0][0]} ${fmtInt(data.groups[0][1])} จาก ${fmtInt(data.illnessTotal)} รายการ` });
-  if (data.rated[0] && data.rated[0].n >= 3) notes.push({ tone: VIZ.primary, text: `แผนก${data.rated[0].d} เบิกบ่อยที่สุดเมื่อเทียบจำนวนคน: ${data.rated[0].rate.toFixed(1)} ครั้งต่อพนักงาน 100 คน` });
+  if (data.rated[0] && data.rated[0].n >= 3) notes.push({ tone: VIZ.primary, text: `แผนก ${data.rated[0].d} เบิกบ่อยที่สุดเมื่อเทียบจำนวนคน: ${data.rated[0].rate.toFixed(1)} ครั้งต่อพนักงาน 100 คน` });
   if (data.head.repeat > 0) notes.push({ tone: VIZ.secondary, text: `มี ${fmtInt(data.head.repeat)} คนที่เบิกยาตั้งแต่ 3 ครั้งขึ้นไปในเดือนนี้ — ควรสอบถามอาการ (ดูรายชื่อได้ที่แท็บประวัติรายการ)` });
   if (data.expired.length > 0) notes.push({ tone: VIZ.accent, text: `มียาหมดอายุค้างในตู้ ${fmtInt(data.expired.length)} ล็อต — ต้องนำออกและตัดทิ้งในระบบ` });
   if (data.refill.length > 0) notes.push({ tone: outNow ? VIZ.accent : VIZ.secondary, text: `ต้องเติมยา ${fmtInt(data.refill.length)} รายการ${outNow ? ` (หมดแล้ว ${fmtInt(outNow)})` : ''}` });
