@@ -3,9 +3,20 @@
 import { useMemo } from 'react';
 import type { FaEvent, FaState } from '@/lib/first-aid/types';
 import { healthLabel, healthRows, HEALTH_GROUPS } from '@/lib/first-aid/health';
-import { VIZ, expiryDays, fmtInt, itemStatus, thaiDate, thaiPeriod } from '../../_components/fa';
+import { VIZ, expiryDays, fmtInt, itemStatus, shiftPeriod, thaiDate, thaiPeriod } from '../../_components/fa';
 
 const NO_DEPT = 'ไม่ระบุ';
+/** Departments smaller than this show their count but no rate: one visit in a team of 4 would read as 25 per 100. */
+const RATE_MIN_HEADCOUNT = 10;
+const personKey = (e: FaEvent) => { const p = e.recipientPerson || e.requester; if (!p) return ''; const k = String(p.id || p.code || p.name || '').trim().toLocaleLowerCase(); return k ? `${k}|${(p.department || '').trim()}` : ''; };
+/** The month's headline counts; also run on the month before for the comparison. */
+function headline(events: FaEvent[]) {
+  const issues = events.filter(e => e.kind === 'issue');
+  const docs = new Map<string, string>(); for (const e of issues) if (!docs.get(e.documentId)) docs.set(e.documentId, personKey(e));
+  const people = new Set([...docs.values()].filter(Boolean)).size;
+  return { tickets: docs.size, people, unknown: [...docs.values()].filter(k => !k).length, lines: issues.filter(e => e.usage !== 'open').length };
+}
+
 function top<T>(rows: T[], key: (row: T) => string, limit: number) {
   const m = new Map<string, number>(); for (const r of rows) { const k = key(r); m.set(k, (m.get(k) || 0) + 1); }
   return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'th')).slice(0, limit);
@@ -17,7 +28,7 @@ function top<T>(rows: T[], key: (row: T) => string, limit: number) {
  * the stock position is always today's (the system keeps no month-end snapshot), and the page says so.
  * No personal names anywhere: department is the finest detail.
  */
-export function MonthlySummary({ state, scope, period, events, locName }: { state: FaState; scope: string; period: string; events: FaEvent[]; locName: string }) {
+export function MonthlySummary({ state, scope, period, events, prev, locName }: { state: FaState; scope: string; period: string; events: FaEvent[]; prev: FaEvent[] | null; locName: string }) {
   const points = state.locations.filter(l => !l.isRegister && (scope === 'all' || l.id === scope));
   const data = useMemo(() => {
     const allItems = [...state.items, ...state.archivedItems];
@@ -37,7 +48,13 @@ export function MonthlySummary({ state, scope, period, events, locName }: { stat
     const expired = lots.filter(l => l.expiry && (expiryDays(l.expiry, state.asOf) ?? 0) < 0);
     const near = lots.filter(l => { const d = expiryDays(l.expiry, state.asOf); return d !== null && d >= 0 && d <= 90; }).sort((a, b) => (a.expiry || '').localeCompare(b.expiry || ''));
     const pending = lots.filter(l => !l.expiry && itemById.get(l.itemId)?.trackExpiry);
+    // Per 100 staff of the department, from the company's employee register (no names leave it: only counts).
+    const headcount = new Map<string, number>(); for (const emp of state.employees || []) { const d = (emp.department || '').trim(); if (d) headcount.set(d, (headcount.get(d) || 0) + 1); }
+    const deptCounts = top(illness.filter(r => r.department && r.department !== NO_DEPT), r => r.department, 100);
+    const rated = deptCounts.filter(([d]) => (headcount.get(d) || 0) >= RATE_MIN_HEADCOUNT).map(([d, n]) => ({ d, n, staff: headcount.get(d) || 0, rate: (n / (headcount.get(d) || 1)) * 100 })).sort((a, b) => b.rate - a.rate || b.n - a.n);
+    const unrated = deptCounts.filter(([d]) => (headcount.get(d) || 0) < RATE_MIN_HEADCOUNT);
     return {
+      head: headline(events), rated: rated.slice(0, 6), unrated, hasRegister: headcount.size > 0,
       tickets, selfTickets, lines: issues.filter(e => e.usage !== 'open').length, days, illness: illness.length,
       receives: events.filter(e => e.kind === 'receive').length, disposals: events.filter(e => e.kind === 'dispose').length,
       groups: top(illness, r => healthLabel(r.group), 6), depts: top(illness.filter(r => r.department && r.department !== NO_DEPT), r => r.department, 6),
@@ -55,22 +72,34 @@ export function MonthlySummary({ state, scope, period, events, locName }: { stat
         <span className="min-w-0"><span className="block truncate text-gray-800">{label}</span><span className="mt-0.5 block h-1.5 rounded" style={{ width: `${Math.max(4, Math.round((n / list[0][1]) * 100))}%`, background: color, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }} /></span>
         <b className="text-right tabular-nums text-gray-900">{fmtInt(n)}</b>
       </li>))}</ul>);
-  const num = (label: string, value: number, note?: string, color?: string) => <div className="rounded-lg border border-gray-200 px-3 py-2 print:rounded-none"><div className="text-xs text-gray-600">{label}</div><div className="text-2xl font-semibold leading-tight tabular-nums" style={{ color: color && value ? color : VIZ.text }}>{fmtInt(value)}</div>{note && <div className="text-xs text-gray-600">{note}</div>}</div>;
+  const before = useMemo(() => (prev ? headline(prev) : null), [prev]);
+  // The month before as a number next to this month's, never as a percentage: from 3 to 16 reads as +433%, which says nothing at these sizes.
+  const num = (label: string, value: number, note?: string, color?: string, last?: number) => <div className="rounded-lg border border-gray-200 px-3 py-2 print:rounded-none"><div className="text-xs text-gray-600">{label}</div><div className="flex items-baseline gap-1.5"><span className="text-2xl font-semibold leading-tight tabular-nums" style={{ color: color && value ? color : VIZ.text }}>{fmtInt(value)}</span>{last !== undefined && <span className="text-xs tabular-nums text-gray-500">เดือนก่อน {fmtInt(last)}</span>}</div>{note && <div className="text-xs text-gray-600">{note}</div>}</div>;
+  const prevLabel = thaiPeriod(shiftPeriod(period, -1));
   return (
     <article className="mx-auto max-w-4xl space-y-3 text-gray-800 print:max-w-none print:space-y-2" aria-label="สรุปรายเดือน">
       <header className={card}>
         <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-lg font-semibold text-gray-900">First Aid · สรุปประจำเดือน {thaiPeriod(period, true)}</h2><span className="text-sm text-gray-600">{state.company.name} · {locName || `ทุกจุด (${points.length})`}</span></div>
-        <p className="mt-0.5 text-xs text-gray-600">ออกรายงาน {thaiDate(state.asOf)} · การจ่ายยาและอาการเป็นของเดือนที่เลือก · สถานะสต๊อกและวันหมดอายุเป็นของวันที่ออกรายงาน · ไม่มีชื่อบุคคลในรายงานนี้</p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {num('ใบจ่ายยา', data.tickets, data.selfTickets ? `หยิบเองผ่าน QR ${fmtInt(data.selfTickets)} ใบ` : `ใน ${fmtInt(data.days)} วัน`)}
-          {num('รายการที่จ่าย', data.lines, `เกี่ยวกับอาการเจ็บป่วย ${fmtInt(data.illness)}`)}
+        <p className="mt-0.5 text-xs text-gray-600">ออกรายงาน {thaiDate(state.asOf)} · “เดือนก่อน” คือ{prevLabel}{prev === null ? ' (กำลังโหลด)' : ''} · การจ่ายยาและอาการเป็นของเดือนที่เลือก · สถานะสต๊อกและวันหมดอายุเป็นของวันที่ออกรายงาน · ไม่มีชื่อบุคคลในรายงานนี้</p>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5 print:grid-cols-5">
+          {num('ผู้รับยา', data.head.people, data.head.unknown ? `คน (ไม่นับซ้ำ) · ไม่ระบุตัว ${fmtInt(data.head.unknown)} ใบ` : 'คน (ไม่นับซ้ำ)', undefined, before?.people)}
+          {num('ใบจ่ายยา', data.tickets, data.selfTickets ? `หยิบเองผ่าน QR ${fmtInt(data.selfTickets)} ใบ` : `ใน ${fmtInt(data.days)} วัน`, undefined, before?.tickets)}
+          {num('รายการที่จ่าย', data.lines, `เกี่ยวกับอาการเจ็บป่วย ${fmtInt(data.illness)}`, undefined, before?.lines)}
           {num('รับเข้า', data.receives, 'รายการ')}
           {num('ตัดทิ้ง / ชำรุด / สูญหาย', data.disposals, 'รายการ', VIZ.accent)}
         </div>
       </header>
       <div className="grid gap-3 md:grid-cols-2 print:grid-cols-2 print:gap-2">
         <section className={card}><h3 className={h}>อาการที่พบบ่อย</h3><p className="text-xs text-gray-600">นับเป็นรายการเบิก ไม่ใช่จำนวนคน · จากอาการที่ระบุ หรืออนุมานจากยา</p>{bars(data.groups, VIZ.primary, 'เดือนนี้ไม่มีรายการเบิกที่เกี่ยวกับอาการเจ็บป่วย')}</section>
-        <section className={card}><h3 className={h}>แผนกที่เบิกมาก</h3><p className="text-xs text-gray-600">ระบุแผนก {fmtInt(data.deptKnown)} จาก {fmtInt(data.illness)} รายการ</p>{bars(data.depts, VIZ.secondary, 'ยังไม่มีรายการที่ระบุแผนก — เลือกแผนกตอนจ่ายยาเพื่อให้ส่วนนี้มีข้อมูล')}</section>
+        <section className={card}><h3 className={h}>แผนก · ต่อพนักงาน 100 คน</h3><p className="text-xs text-gray-600">ระบุแผนก {fmtInt(data.deptKnown)} จาก {fmtInt(data.illness)} รายการ · จำนวนพนักงานจากทะเบียนพนักงานของบริษัท</p>
+          {data.deptKnown === 0 ? <p className="mt-2 text-sm text-gray-600">ยังไม่มีรายการที่ระบุแผนก — เลือกแผนกตอนจ่ายยาเพื่อให้ส่วนนี้มีข้อมูล</p> : !data.hasRegister ? <>{bars(data.depts, VIZ.secondary, '')}<p className="mt-1 text-xs text-gray-500">ยังไม่มีทะเบียนพนักงาน จึงแสดงเป็นจำนวนครั้ง</p></> : <>
+            {data.rated.length > 0 && <ul className="mt-2 space-y-1.5">{data.rated.map(r => (
+              <li key={r.d} className="grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-2 text-sm">
+                <span className="min-w-0"><span className="block truncate text-gray-800">{r.d} <span className="text-xs text-gray-500">· {fmtInt(r.n)} ครั้ง / {fmtInt(r.staff)} คน</span></span><span className="mt-0.5 block h-1.5 rounded" style={{ width: `${Math.max(4, Math.round((r.rate / data.rated[0].rate) * 100))}%`, background: VIZ.secondary, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }} /></span>
+                <b className="text-right tabular-nums text-gray-900">{r.rate.toFixed(1)}</b>
+              </li>))}</ul>}
+            {data.unrated.length > 0 && <p className="mt-2 text-xs text-gray-500">ไม่คิดอัตรา (พนักงานในทะเบียนน้อยกว่า {RATE_MIN_HEADCOUNT} คนหรือไม่พบชื่อแผนก): {data.unrated.slice(0, 6).map(([d, n]) => `${d} ${fmtInt(n)} ครั้ง`).join(' · ')}{data.unrated.length > 6 ? ` · อีก ${fmtInt(data.unrated.length - 6)} แผนก` : ''}</p>}
+          </>}</section>
       </div>
       <section className={card}>
         <h3 className={h}>ยาและเวชภัณฑ์ที่จ่ายมากที่สุด</h3>

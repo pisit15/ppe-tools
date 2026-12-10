@@ -40,6 +40,16 @@ function ReportPage() {
     loadHistory(company, `${period}-01`, to, { voided: '1' }).then(r => { if (!cancelled) setEvents(r.events); }).catch(e => { if (!cancelled) { setEvents([]); setToast({ type: 'error', msg: errMsg(e) }); } });
     return () => { cancelled = true; };
   }, [state, period, company, setToast]);
+  // The month before, for the comparison on the monthly summary (cancelled records left out by the server).
+  const [prevData, setPrevData] = useState<{ key: string; events: FaEvent[] } | null>(null);
+  const prevKey = `${company}|${period}`;
+  useEffect(() => {
+    if (!state || tab !== 'summary' || prevData?.key === prevKey) return; let cancelled = false;
+    const p = shiftPeriod(period, -1);
+    loadHistory(company, `${p}-01`, `${p}-${String(daysIn(p)).padStart(2, '0')}`).then(r => { if (!cancelled) setPrevData({ key: prevKey, events: r.events }); }).catch(() => { if (!cancelled) setPrevData({ key: prevKey, events: [] }); });
+    return () => { cancelled = true; };
+  }, [state, tab, period, company, prevKey, prevData]);
+  const prevEvents = useMemo(() => (prevData?.key === prevKey ? prevData.events.filter(e => !e.voided && (scope === 'all' || e.locationId === scope)) : null), [prevData, prevKey, scope]);
   useEffect(() => {
     if (!state || (tab !== 'months' && tab !== 'health') || year) return; let cancelled = false;
     loadHistory(company, `${shiftPeriod(currentPeriod(), -11)}-01`, bangkokToday()).then(r => { if (!cancelled) setYear({ company, events: r.events }); }).catch(() => { if (!cancelled) setYear({ company, events: [] }); });
@@ -79,7 +89,7 @@ function ReportPage() {
         {tab === 'summary' && <button type="button" className={btnSecondary} onClick={() => window.print()}><Printer size={15} />พิมพ์ / บันทึกเป็น PDF</button>}
       </section>
 
-      {tab === 'summary' && (events === null ? <Spinner /> : <MonthlySummary state={state} scope={scope} period={period} events={scoped} locName={locName} />)}
+      {tab === 'summary' && (events === null ? <Spinner /> : <MonthlySummary state={state} scope={scope} period={period} events={scoped} prev={prevEvents} locName={locName} />)}
 
       {tab === 'tally' && (<>
         <section className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3 print:hidden">
