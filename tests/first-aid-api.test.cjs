@@ -670,6 +670,9 @@ test('admin overview: every company with a point, counts only and no names, refu
   const amt = view.companies.find(c => c.id === 'amt');
   const now = amt.months[11];
   assert.deepEqual([now.tickets, now.people, now.lines], [1, 1, 1]);
+  // the same days of the month, for comparing an unfinished month; each table is read once for every company together
+  assert.deepEqual([now.ticketsToDay, now.peopleToDay, now.monthOnly], [1, 1, 0]);
+  assert.equal(db.calls.filter(call => call.table === 'fa_items').length, 1);
   assert.equal(amt.short, 'AMT');
   assert.equal(JSON.stringify(view).includes('Test Collector'), false);
 });

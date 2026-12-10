@@ -864,50 +864,65 @@ async function manageDefaultImages(db: DB, companyId: string, actor: ToolsActor,
 // ── Admin overview: every company that uses First Aid on one page ─────────────────────────────────────────────
 const shiftMonth = (period: string, delta: number) => { const [y, m] = period.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + delta, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 const overviewPersonKey = (document: Row) => { const p = (document.recipient_person || document.requester) as Row | null; if (!p) return ''; const k = String(p.id || p.code || p.name || '').trim().toLocaleLowerCase(); return k ? `${k}|${String(p.department || '').trim()}` : ''; };
+const overviewPeople = (documents: Row[]) => new Set(documents.map(overviewPersonKey).filter(Boolean)).size;
 
-async function overviewCompany(db: DB, id: string, name: string, short: string, locations: Row[], months: string[], today: string): Promise<FaOverviewCompany> {
-  const from = `${months[0]}-01`; const thisMonth = months[months.length - 1];
-  const [itemRows, thresholdRows, lotRows, inspections, documents, reports] = await Promise.all([
-    allRows(db, 'fa_items', ITEM_COLUMNS, id), allRows(db, 'fa_location_items', THRESHOLD_COLUMNS, id),
-    allRows(db, 'fa_lots', 'id,item_id,location_id,code,expiry,quantity', id),
-    db.from('fa_inspections').select('location_id,date').eq('company_id', id).order('date', { ascending: false }).limit(500).then(check),
-    db.from('fa_documents').select(DOCUMENT_COLUMNS).eq('company_id', id).eq('kind', 'issue').is('voided_at', null).gte('date', from).lte('date', today).limit(4000).then(check),
-    db.from('fa_issue_reports').select('id').eq('company_id', id).eq('status', 'open').limit(500).then(check),
-  ]);
-  const docs: Row[] = documents || []; const movements: Row[] = [];
-  const ids = docs.map(row => row.id);
-  for (let offset = 0; offset < ids.length; offset += 100) movements.push(...(check(await db.from('fa_movements').select(MOVEMENT_COLUMNS).eq('company_id', id).in('document_id', ids.slice(offset, offset + 100))) || []));
-  const byId = new Map(docs.map(row => [row.id, row]));
-  const allItems = itemRows.map(row => mapItem(row)); const active = allItems.filter((_, index) => itemRows[index].active);
-  const lots = lotRows.map(mapLot);
-  const stock = { items: active, lots, thresholds: await withOpenedUses(db, id, thresholdRows, itemRows), asOf: today };
+type OverviewFilter = { eq(key: string, value: unknown): OverviewFilter; is(key: string, value: null): OverviewFilter; gte(key: string, value: string): OverviewFilter; lte(key: string, value: string): OverviewFilter };
+type OverviewPage = { order(column: string): { range(from: number, to: number): PromiseLike<{ data: Row[] | null; error: unknown }> } };
+/** Every row of a table for a set of companies, in pages: the overview reads each table once, not once per company. */
+async function rowsOfCompanies(db: DB, table: string, columns: string, companyIds: string[], shape: (query: OverviewFilter) => OverviewFilter = query => query): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let offset = 0; offset < 60000; offset += 1000) {
+    const query = shape(db.from(table).select(columns).in('company_id', companyIds) as unknown as OverviewFilter) as unknown as OverviewPage;
+    const page = check(await query.order('id').range(offset, offset + 999)) || [];
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  return rows;
+}
+const byCompany = (rows: Row[]) => { const map = new Map<string, Row[]>(); for (const row of rows) { const key = String(row.company_id); const list = map.get(key); if (list) list.push(row); else map.set(key, [row]); } return map; };
+
+type OverviewRows = { locations: Row[]; items: Row[]; thresholds: Row[]; lots: Row[]; inspections: Row[]; documents: Row[]; movements: Row[]; openReports: number };
+function overviewCompany(id: string, name: string, short: string, data: OverviewRows, months: string[], today: string): FaOverviewCompany {
+  const thisMonth = months[months.length - 1]; const dayOfMonth = today.slice(8, 10);
+  const docs = data.documents; const byId = new Map(docs.map(row => [row.id, row]));
+  const allItems = data.items.map(row => mapItem(row)); const active = allItems.filter((_, index) => data.items[index].active);
+  const lots = data.lots.map(mapLot);
+  const stock = { items: active, lots, thresholds: data.thresholds.map(mapThreshold), asOf: today };
   const statuses = active.map(item => ({ item, st: itemStatus(stock, item) }));
   const ever = new Set(lots.map(l => l.itemId));
   const refill = statuses.filter(r => (r.st.key === 'low' || r.st.key === 'out') && (r.st.min > 0 || ever.has(r.item.id))).sort((a, b) => (a.st.balance - a.st.min) - (b.st.balance - b.st.min));
-  const live = lots.filter(l => l.quantity > 0);
+  const live = lots.filter(l => l.quantity > 0); const stockedIds = new Set(live.map(l => l.itemId));
   const days = (d: string) => Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
   const pendingItems = new Set(active.filter(i => i.trackExpiry).map(i => i.id));
-  const events = movements.filter(row => byId.has(row.document_id)).map(row => mapEvent(row, byId.get(row.document_id)!));
-  const rows = healthRows(events as unknown as FaEvent[], allItems, locations.map(l => ({ id: String(l.id), name: String(l.name) })));
+  const events = data.movements.filter(row => byId.has(row.document_id)).map(row => mapEvent(row, byId.get(row.document_id)!));
+  const rows = healthRows(events as unknown as FaEvent[], allItems, data.locations.map(l => ({ id: String(l.id), name: String(l.name) })));
   const illnessIds = new Set(HEALTH_GROUPS.filter(g => g.illness).map(g => g.id));
+  const monthOnly = (d: Row) => String(d.actor_key || '').startsWith('excel-import:month:');
   const monthRows = months.map(month => {
     const md = docs.filter(d => String(d.date).startsWith(month)); const mr = rows.filter(r => r.month === month);
-    return { month, tickets: md.length, identified: md.filter(d => overviewPersonKey(d)).length, imported: md.filter(d => String(d.actor_key || '').startsWith('excel-import:')).length, selfService: md.filter(d => d.recording_mode === 'self_service').length, people: new Set(md.map(overviewPersonKey).filter(Boolean)).size, lines: mr.length, illness: mr.filter(r => illnessIds.has(r.group)).length };
+    // The same days of the month as today's, for comparing an unfinished month with the one before it.
+    const toDay = md.filter(d => !monthOnly(d) && String(d.date).slice(8, 10) <= dayOfMonth);
+    return {
+      month, tickets: md.length, identified: md.filter(d => overviewPersonKey(d)).length, imported: md.filter(d => String(d.actor_key || '').startsWith('excel-import:')).length,
+      monthOnly: md.filter(monthOnly).length, selfService: md.filter(d => d.recording_mode === 'self_service').length, people: overviewPeople(md),
+      ticketsToDay: toDay.length, peopleToDay: overviewPeople(toDay), lines: mr.length, illness: mr.filter(r => illnessIds.has(r.group)).length,
+    };
   });
-  const health = HEALTH_GROUPS.filter(g => g.illness).map(g => ({ group: g.id, label: g.label, count: rows.filter(r => r.group === g.id).length, byMonth: months.map(month => rows.filter(r => r.group === g.id && r.month === month).length) })).filter(h => h.count > 0);
+  const health = HEALTH_GROUPS.filter(g => g.illness).map(g => ({ group: g.id, label: g.label, count: rows.filter(r => r.group === g.id).length, byMonth: months.map(month => rows.filter(r => r.group === g.id && r.month === month).length) })).filter(x => x.count > 0);
   const meds = new Map<string, { name: string; lines: number; byMonth: number[] }>();
   for (const r of rows) { const key = normalizeName(r.item); const m = meds.get(key) || { name: r.item, lines: 0, byMonth: months.map(() => 0) }; m.lines += 1; const at = months.indexOf(r.month); if (at >= 0) m.byMonth[at] += 1; meds.set(key, m); }
-  const points = locations.filter(l => String(l.type || '') !== FA_REGISTER_TYPE);
-  const counted = new Set(((inspections || []) as Row[]).filter(i => String(i.date).startsWith(thisMonth)).map(i => String(i.location_id)));
+  const points = data.locations.filter(l => String(l.type || '') !== FA_REGISTER_TYPE);
+  const inspections = [...data.inspections].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const counted = new Set(inspections.filter(i => String(i.date).startsWith(thisMonth)).map(i => String(i.location_id)));
   return {
     id, name, short, points: points.length, countedThisMonth: points.filter(l => counted.has(String(l.id))).length,
-    lastCount: ((inspections || []) as Row[])[0]?.date || null, lastIssue: docs.reduce<string | null>((latest, d) => (!latest || d.date > latest ? d.date : latest), null),
+    lastCount: inspections[0]?.date || null, lastIssue: docs.reduce<string | null>((latest, d) => (!latest || d.date > latest ? d.date : latest), null),
     items: active.length, ok: statuses.filter(r => r.st.key === 'ok').length, low: refill.filter(r => r.st.key === 'low').length, out: refill.filter(r => r.st.key === 'out').length,
     expiredLots: live.filter(l => l.expiry && days(l.expiry) < 0).length, nearLots: live.filter(l => l.expiry && days(l.expiry) >= 0 && days(l.expiry) <= 90).length,
     pendingLots: live.filter(l => !l.expiry && pendingItems.has(l.itemId)).length,
     refill: refill.slice(0, 12).map(r => ({ name: r.item.name, balance: r.st.balance, min: r.st.min, out: r.st.key === 'out' })),
-    stocked: active.filter(i => live.some(l => l.itemId === i.id)).length, withMin: statuses.filter(r => r.st.min > 0).length,
-    qrPoints: points.filter(l => !!l.public_token_hash).length, openedExpired: active.filter(i => openedContainers(stock, i.id).some(o => o.expired)).length, openReports: ((reports || []) as Row[]).length,
+    stocked: active.filter(i => stockedIds.has(i.id)).length, withMin: statuses.filter(r => r.st.min > 0).length,
+    qrPoints: points.filter(l => !!l.public_token_hash).length, openedExpired: active.filter(i => openedContainers(stock, i.id).some(o => o.expired)).length, openReports: data.openReports,
     months: monthRows, health, meds: [...meds.values()].sort((a, b) => b.lines - a.lines).slice(0, 40),
   };
 }
@@ -918,16 +933,30 @@ export async function loadFirstAidOverview(request: NextRequest): Promise<FaOver
   if (!actor.isAdmin) throw new AccessError('เฉพาะผู้ดูแลระบบจึงดูภาพรวมทุกบริษัทได้');
   const db = getSupabaseServer(); const today = bangkokDate(); const thisMonth = today.slice(0, 7);
   const months = Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, i - 11));
+  const from = `${months[0]}-01`;
   const locationRows: Row[] = check(await db.from('fa_locations').select('id,company_id,name,type,public_token_hash').eq('active', true).limit(5000)) || [];
   const companyIds = [...new Set(locationRows.map(row => String(row.company_id)))].sort();
-  const names: Row[] = companyIds.length ? check(await db.from('company_settings').select('company_id,company_name,full_name').in('company_id', companyIds)) || [] : [];
-  const nameOf = new Map(names.map(row => [String(row.company_id), row]));
-  const companies: FaOverviewCompany[] = [];
-  for (let i = 0; i < companyIds.length; i += 4) {
-    companies.push(...await Promise.all(companyIds.slice(i, i + 4).map(id => {
-      const n = nameOf.get(id);
-      return overviewCompany(db, id, n?.full_name || n?.company_name || id.toUpperCase(), n?.company_name || id.toUpperCase(), locationRows.filter(row => row.company_id === id), months, today);
-    })));
-  }
+  if (companyIds.length === 0) return { asOf: today, months, companies: [] };
+  // A dispense dated in the window was recorded in the window too (nothing is dated ahead), so its lines are found by when they were written.
+  const writtenSince = `${shiftMonth(months[0], -1)}-28T00:00:00Z`;
+  const [names, items, thresholds, lots, inspections, documents, movements, reports] = await Promise.all([
+    db.from('company_settings').select('company_id,company_name,full_name').in('company_id', companyIds).then(check),
+    rowsOfCompanies(db, 'fa_items', ITEM_COLUMNS, companyIds),
+    rowsOfCompanies(db, 'fa_location_items', `company_id,${THRESHOLD_COLUMNS}`, companyIds),
+    rowsOfCompanies(db, 'fa_lots', 'id,company_id,item_id,location_id,code,expiry,quantity', companyIds),
+    rowsOfCompanies(db, 'fa_inspections', 'id,company_id,location_id,date', companyIds),
+    rowsOfCompanies(db, 'fa_documents', DOCUMENT_COLUMNS, companyIds, q => q.eq('kind', 'issue').is('voided_at', null).gte('date', from).lte('date', today)),
+    rowsOfCompanies(db, 'fa_movements', 'id,company_id,document_id,item_id,location_id,quantity,usage,created_at', companyIds, q => q.gte('created_at', writtenSince)),
+    rowsOfCompanies(db, 'fa_issue_reports', 'id,company_id', companyIds, q => q.eq('status', 'open')),
+  ]);
+  const nameOf = new Map(((names || []) as Row[]).map(row => [String(row.company_id), row]));
+  const group = { locations: byCompany(locationRows), items: byCompany(items), thresholds: byCompany(thresholds), lots: byCompany(lots), inspections: byCompany(inspections), documents: byCompany(documents), movements: byCompany(movements), reports: byCompany(reports) };
+  const companies = companyIds.map(id => {
+    const n = nameOf.get(id);
+    return overviewCompany(id, n?.full_name || n?.company_name || id.toUpperCase(), n?.company_name || id.toUpperCase(), {
+      locations: group.locations.get(id) || [], items: group.items.get(id) || [], thresholds: group.thresholds.get(id) || [], lots: group.lots.get(id) || [], inspections: group.inspections.get(id) || [],
+      documents: group.documents.get(id) || [], movements: group.movements.get(id) || [], openReports: (group.reports.get(id) || []).length,
+    }, months, today);
+  });
   return { asOf: today, months, companies };
 }

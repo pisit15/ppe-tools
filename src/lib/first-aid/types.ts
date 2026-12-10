@@ -79,7 +79,8 @@ export type FaCountInput = { createId: string; locationId: string; date: string;
 
 /** Admin overview of every company that uses First Aid: counts only, no person is named anywhere. */
 /** identified = tickets that name who took the medicine; Excel imports name nobody, so their months have no people count. */
-export type FaOverviewMonth = { month: string; tickets: number; identified: number; imported: number; selfService: number; people: number; lines: number; illness: number };
+/** ticketsToDay / peopleToDay count only the days of the month up to today's day (records dated to a whole month — monthOnly — are left out). */
+export type FaOverviewMonth = { month: string; tickets: number; identified: number; imported: number; monthOnly: number; selfService: number; people: number; ticketsToDay: number; peopleToDay: number; lines: number; illness: number };
 export type FaOverviewCompany = {
   id: string; name: string; short: string;
   points: number; countedThisMonth: number; lastCount: string | null; lastIssue: string | null;
