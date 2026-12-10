@@ -891,7 +891,7 @@ async function overviewCompany(db: DB, id: string, name: string, short: string, 
   const illnessIds = new Set(HEALTH_GROUPS.filter(g => g.illness).map(g => g.id));
   const monthRows = months.map(month => {
     const md = docs.filter(d => String(d.date).startsWith(month)); const mr = rows.filter(r => r.month === month);
-    return { month, tickets: md.length, people: new Set(md.map(overviewPersonKey).filter(Boolean)).size, lines: mr.length, illness: mr.filter(r => illnessIds.has(r.group)).length };
+    return { month, tickets: md.length, identified: md.filter(d => overviewPersonKey(d)).length, people: new Set(md.map(overviewPersonKey).filter(Boolean)).size, lines: mr.length, illness: mr.filter(r => illnessIds.has(r.group)).length };
   });
   const health = HEALTH_GROUPS.filter(g => g.illness).map(g => ({ group: g.id, label: g.label, count: rows.filter(r => r.group === g.id).length, thisMonth: rows.filter(r => r.group === g.id && r.month === thisMonth).length })).filter(h => h.count > 0);
   const meds = new Map<string, { name: string; lines: number; thisMonth: number }>();

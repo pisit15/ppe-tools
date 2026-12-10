@@ -78,7 +78,8 @@ export type FaCountLine = { itemId: string; counted: number | null; expiry?: str
 export type FaCountInput = { createId: string; locationId: string; date: string; lines: FaCountLine[]; disposeLotIds: string[]; notes: string; hasIssue: boolean };
 
 /** Admin overview of every company that uses First Aid: counts only, no person is named anywhere. */
-export type FaOverviewMonth = { month: string; tickets: number; people: number; lines: number; illness: number };
+/** identified = tickets that name who took the medicine; Excel imports name nobody, so their months have no people count. */
+export type FaOverviewMonth = { month: string; tickets: number; identified: number; people: number; lines: number; illness: number };
 export type FaOverviewCompany = {
   id: string; name: string; short: string;
   points: number; countedThisMonth: number; lastCount: string | null; lastIssue: string | null;

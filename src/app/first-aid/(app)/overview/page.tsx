@@ -41,7 +41,7 @@ function Overview({ data, loading, reload, open }: { data: FaOverview; loading: 
   const at = (c: FaOverviewCompany, month: string) => c.months.find(m => m.month === month);
   const group = useMemo(() => months.map(month => ({
     month,
-    tickets: sum(companies.map(c => at(c, month)?.tickets || 0)), people: sum(companies.map(c => at(c, month)?.people || 0)),
+    tickets: sum(companies.map(c => at(c, month)?.tickets || 0)), identified: sum(companies.map(c => at(c, month)?.identified || 0)), people: sum(companies.map(c => at(c, month)?.people || 0)),
     illness: sum(companies.map(c => at(c, month)?.illness || 0)),
   })), [companies, months]);
   const now = group[group.length - 1]; const before = group[group.length - 2];
@@ -81,7 +81,7 @@ function Overview({ data, loading, reload, open }: { data: FaOverview; loading: 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <section className={card}>
           <h2 className={h}>การจ่ายยา 12 เดือน · ทุกบริษัท</h2>
-          <p className="text-xs text-gray-600">แท่ง = ใบจ่ายยา · จุด = ผู้รับยา (คน) · แกนเดียวกัน</p>
+          <p className="text-xs text-gray-600">แท่ง = ใบจ่ายยา · จุด = ผู้รับยา (คน) · แกนเดียวกัน · เดือนที่ไม่มีจุดคือข้อมูลนำเข้าจาก Excel ซึ่งไม่ระบุตัวผู้รับยา</p>
           <Trend rows={group} />
         </section>
         <section className={card}>
@@ -136,7 +136,7 @@ function Kpi({ label, value, last, unit, color }: { label: string; value: number
 }
 
 /** Bars for tickets, dots for people, one axis: both are counts of the same visits. */
-function Trend({ rows }: { rows: { month: string; tickets: number; people: number }[] }) {
+function Trend({ rows }: { rows: { month: string; tickets: number; identified: number; people: number }[] }) {
   const W = 640, H = 230, L = 32, R = 8, T = 16, B = 34;
   const max = Math.max(4, ...rows.map(r => Math.max(r.tickets, r.people)));
   const step = Math.ceil(max / 4); const top = step * 4;
@@ -154,10 +154,11 @@ function Trend({ rows }: { rows: { month: string; tickets: number; people: numbe
           <text x={x(i)} y={H - B + 16} textAnchor="middle" fontSize="10" fill={VIZ.lightText}>{thaiPeriod(r.month).split(' ')[0]}</text>
           {(i === 0 || r.month.endsWith('-01')) && <text x={x(i)} y={H - B + 28} textAnchor="middle" fontSize="9" fill={VIZ.neutral}>{r.month.slice(0, 4)}</text>}
         </g>))}
-      <polyline points={rows.map((r, i) => `${x(i)},${y(r.people)}`).join(' ')} fill="none" stroke={VIZ.secondary} strokeWidth="1.5" />
-      {rows.map((r, i) => <circle key={r.month} cx={x(i)} cy={y(r.people)} r="3.5" fill="#fff" stroke={VIZ.secondary} strokeWidth="2" />)}
+      {/* People only where tickets name someone: a line through zeros would read as nobody being treated. */}
+      {rows.map((r, i) => { const n = rows[i + 1]; return r.identified && n?.identified ? <line key={r.month} x1={x(i)} y1={y(r.people)} x2={x(i + 1)} y2={y(n.people)} stroke={VIZ.secondary} strokeWidth="1.5" /> : null; })}
+      {rows.map((r, i) => r.identified ? <circle key={r.month} cx={x(i)} cy={y(r.people)} r="3.5" fill="#fff" stroke={VIZ.secondary} strokeWidth="2" /> : null)}
       {hover !== null && (() => { const r = rows[hover]; const bx = Math.min(Math.max(x(hover) - 60, L), W - R - 120); return (
-        <g pointerEvents="none"><rect x={bx} y={T} width="120" height="40" rx="6" fill="#fff" stroke={VIZ.neutral} /><text x={bx + 8} y={T + 16} fontSize="11" fill={VIZ.text}>{thaiPeriod(r.month)}</text><text x={bx + 8} y={T + 31} fontSize="11" fill={VIZ.lightText}>{fmtInt(r.tickets)} ใบ · {fmtInt(r.people)} คน</text></g>); })()}
+        <g pointerEvents="none"><rect x={bx} y={T} width="120" height="40" rx="6" fill="#fff" stroke={VIZ.neutral} /><text x={bx + 8} y={T + 16} fontSize="11" fill={VIZ.text}>{thaiPeriod(r.month)}</text><text x={bx + 8} y={T + 31} fontSize="11" fill={VIZ.lightText}>{fmtInt(r.tickets)} ใบ · {r.identified ? `${fmtInt(r.people)} คน` : 'ไม่ระบุคน'}</text></g>); })()}
     </svg>
   );
 }
