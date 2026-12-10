@@ -103,8 +103,10 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
 
   return (
     <FaContext.Provider value={ctx}>
-      <div className="min-h-screen" style={{ background: PAGE_BG, color: VIZ.text }}>
-        <header className={`bg-white border-b border-gray-200 sticky top-0 z-30 ${isPrint || onOverview ? 'print:hidden' : ''}`}>
+      <div className="fa-root min-h-screen" style={{ background: PAGE_BG, color: VIZ.text }}>
+        {/* On paper: no app chrome, white page, the page's own margins. */}
+        <style>{'@media print { @page { margin: 10mm; } .fa-root { background: #fff !important; } .fa-root > main { max-width: none !important; padding: 0 !important; } }'}</style>
+        <header className="bg-white border-b border-gray-200 sticky top-0 z-30 print:hidden">
           <div ref={topRow} className="max-w-[1360px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <Link href="/" title="กลับ EA SHE Tools" aria-label="กลับ EA SHE Tools" className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">

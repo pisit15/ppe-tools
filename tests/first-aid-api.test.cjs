@@ -677,6 +677,32 @@ test('admin overview: every company with a point, counts only and no names, refu
   assert.equal(JSON.stringify(view).includes('Test Collector'), false);
 });
 
+test('report counting rules: tickets, distinct people, same days of the month, and when people come', () => {
+  const stats = load('src/lib/first-aid/report-stats.ts');
+  const ev = (doc, date, who, extra = {}) => ({ id: randomUUID(), documentId: doc, date, datePrecision: 'day', kind: 'issue', itemId: ids.item, locationId: ids.location, quantity: 1, usage: 'stock', allocations: [],
+    requester: who ? { id: who, name: who, department: 'ผลิต' } : null, recipientPerson: null, recipient: '', onBehalf: false, note: '', recordedBy: { id: 'x', name: 'x', identityMethod: 'authenticated_session' }, recordingMode: 'staff', recordedAt: `${date}T02:30:00Z`, voided: null, ...extra });
+  const month = [
+    ev('d1', '2026-11-03', 'a'), ev('d1', '2026-11-03', 'a'),            // one ticket, two medicines
+    ev('d2', '2026-11-05', 'a'), ev('d3', '2026-11-20', 'a'),            // the same person again: three tickets in all
+    ev('d4', '2026-11-21', 'b', { recordingMode: 'self_service' }),
+    ev('d5', '2026-11-22', null),                                         // names nobody
+    ev('d6', '2026-11-22', 'ไม่ระบุ'),                                    // the anonymous placeholder is nobody too
+    ev('d7', '2026-11-23', 'c', { voided: { at: 'x', by: 'x', reason: 'x' } }),
+    ev('d8', '2026-11-24', 'c', { kind: 'receive' }),
+  ];
+  assert.deepEqual(stats.headline(month), { tickets: 6, people: 2, unknown: 2, lines: 7, selfTickets: 1, repeat: 1 });
+  // the first 5 days only: two tickets, one person
+  assert.deepEqual([stats.headline(stats.upToDay(month, 5)).tickets, stats.headline(stats.upToDay(month, 5)).people], [2, 1]);
+  assert.equal(stats.dayPrecise(month), true);
+  assert.equal(stats.dayPrecise([...month, ev('d9', '2026-11-01', null, { datePrecision: 'month', recordingMode: 'legacy' })]), false);
+  const series = stats.monthSeries([...month, ev('m1', '2026-10-01', null, { recordingMode: 'legacy' })], ['2026-10', '2026-11']);
+  assert.deepEqual(series.map(p => [p.tickets, p.identified, p.imported, p.people]), [[1, 0, 1, 0], [6, 4, 0, 2]]);
+  assert.equal(stats.dailyTickets(month, '2026-11', 30)[2], 1);
+  // 02:30 UTC is 09:30 in Bangkok; 3 Nov 2026 is a Tuesday. A ticket keyed in on a later day is not counted.
+  const pattern = stats.timePattern([ev('t1', '2026-11-03', 'a'), ev('t2', '2026-11-03', 'b', { recordedAt: '2026-11-05T02:30:00Z' }), ev('t3', '2026-11-03', null, { recordingMode: 'legacy' })]);
+  assert.deepEqual([pattern.counted, pattern.total, pattern.grid[1][2]], [1, 3, 1]);
+});
+
 test('current QR: shown again without changing it, older links adopted only when they match, token never in any state', async () => {
   const hash = value => createHash('sha256').update(value).digest('hex');
   const point = () => db.tables.fa_locations[0];

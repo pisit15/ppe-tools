@@ -57,16 +57,16 @@ export function HealthTab({ events, onError }: { events: FaEvent[] | null; onErr
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}>
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div><h3 className="font-semibold text-gray-900">อาการเจ็บป่วย · 12 เดือนล่าสุด{locName ? ` · ${locName}` : ''}</h3><p className="text-xs text-gray-500">นับเป็น “รายการเบิก” = ยา 1 ชนิดในการเบิก 1 ครั้ง · ใช้อาการที่ผู้เบิกระบุก่อน ถ้าไม่ได้ระบุจึงอนุมานจากยาที่เบิก</p></div>
-        <button type="button" className={btnSecondary} disabled={busy || rows.length === 0} onClick={() => void exportExcel()}><Download size={15} />Excel สำหรับวิเคราะห์ต่อ</button>
+        <button type="button" className={`${btnSecondary} print:hidden`} disabled={busy || rows.length === 0} onClick={() => void exportExcel()}><Download size={15} />Excel สำหรับวิเคราะห์ต่อ</button>
       </section>
 
       {stats.ill.length === 0 ? <section className="bg-white rounded-xl border border-gray-100 shadow-sm"><p className="px-4 py-10 text-center text-sm text-gray-500">ยังไม่มีการเบิกยาใน 12 เดือนนี้</p></section> : (<>
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <section className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-2 sm:gap-3">
           <Stat label="รายการเบิกจากการเจ็บป่วย" value={fmtInt(stats.ill.length)} color={FA_GREEN} sub={stats.other ? `ไม่นับเติมกล่อง / หน้ากาก / วัสดุ ${fmtInt(stats.other)} รายการ` : '12 เดือน'} />
-          <Stat label="พบมากที่สุด" value={<span className="text-base leading-tight block">{top[0]?.label || '—'}</span>} color={VIZ.accent} sub={top[0] ? `${pct(top[0].total, stats.ill.length)} · ${fmtInt(top[0].total)} รายการ` : undefined} />
+          <Stat label="พบมากที่สุด" value={<span className="text-base leading-tight block">{top[0]?.label || '—'}</span>} color={VIZ.primary} sub={top[0] ? `${pct(top[0].total, stats.ill.length)} · ${fmtInt(top[0].total)} รายการ` : undefined} />
           <Stat label="รองลงมา" value={<span className="text-base leading-tight block">{top[1]?.label || '—'}</span>} sub={top[1] ? `${pct(top[1].total, stats.ill.length)} · ${fmtInt(top[1].total)} รายการ` : undefined} />
           <Stat label="ผู้เบิกระบุอาการเอง" value={pct(stats.stated, stats.ill.length)} color={VIZ.primary} sub={`อีก ${fmtInt(stats.ill.length - stats.stated)} รายการอนุมานจากยา`} />
         </section>
@@ -84,7 +84,7 @@ export function HealthTab({ events, onError }: { events: FaEvent[] | null; onErr
                   <td className={`sticky left-0 z-10 px-3 py-1.5 ${on ? 'bg-[#EDF2F7]' : 'bg-white'}`}><button type="button" aria-pressed={on} onClick={() => setSel(on ? null : g.id)} className={`text-left hover:underline ${g.illness ? 'font-semibold text-gray-900' : 'italic'}`}>{g.label}</button></td>
                   {g.perMonth.map((v, i) => <td key={i} className="px-1.5 py-1.5 text-right tabular-nums" style={v && g.illness ? { background: `rgba(78,121,167,${(0.08 + 0.5 * (v / stats.maxCell)).toFixed(2)})` } : undefined}>{v ? fmtInt(v) : <span className="text-gray-300">·</span>}</td>)}
                   <td className="px-2 py-1.5 text-right tabular-nums font-semibold" style={{ background: `${FA_GREEN}0F` }}>{fmtInt(g.total)}</td>
-                  <td className="px-2 py-1.5">{g.illness && <div className="flex items-center gap-2"><div className="h-2 rounded-sm" style={{ width: `${Math.max(2, (g.total / stats.maxTotal) * 70)}px`, background: g.id === top[0]?.id ? VIZ.accent : VIZ.primary }} /><span className="tabular-nums text-gray-600">{pct(g.total, stats.ill.length)}</span></div>}</td>
+                  <td className="px-2 py-1.5">{g.illness && <div className="flex items-center gap-2"><div className="h-2 rounded-sm" style={{ width: `${Math.max(2, (g.total / stats.maxTotal) * 70)}px`, background: VIZ.primary, opacity: g.id === top[0]?.id ? 1 : 0.6 }} /><span className="tabular-nums text-gray-600">{pct(g.total, stats.ill.length)}</span></div>}</td>
                 </tr>); })}
               <tr className="border-t border-gray-200 font-semibold bg-gray-50"><td className="sticky left-0 z-10 bg-gray-50 px-3 py-1.5">รวมการเจ็บป่วย</td>{months.map(m => { const n = stats.ill.filter(r => r.month === m).length; return <td key={m} className="px-1.5 py-1.5 text-right tabular-nums">{n ? fmtInt(n) : ''}</td>; })}<td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(stats.ill.length)}</td><td /></tr>
             </tbody>
@@ -102,14 +102,14 @@ export function HealthTab({ events, onError }: { events: FaEvent[] | null; onErr
           </section>
           <section className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
             <h3 className="font-semibold text-gray-900 mb-2">ยาที่เบิก · {focusLabel}</h3>
-            <BarList rows={byItem.slice(0, 10)} color={FA_GREEN} />
+            <BarList rows={byItem.slice(0, 10)} color={VIZ.primary} />
             {byItem.length > 10 && <p className="mt-2 text-xs text-gray-500">แสดง 10 จาก {byItem.length} รายการ (ครบใน Excel)</p>}
           </section>
         </div>
         {scope === 'all' && byLocation.length > 1 && (
           <section className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
             <h3 className="font-semibold text-gray-900 mb-2">จุดปฐมพยาบาล · {focusLabel}</h3>
-            <BarList rows={byLocation.slice(0, 10)} color={VIZ.neutral} />
+            <BarList rows={byLocation.slice(0, 10)} color={VIZ.primary} />
           </section>)}
         <p className="text-xs text-gray-500">การอนุมานจากยาเป็นการประมาณ ไม่ใช่การวินิจฉัยโรค — Paracetamol แยกปวดหัวกับไข้ไม่ได้ ยาแก้แพ้ใช้ได้ทั้งหวัดและภูมิแพ้ · ไฟล์ Excel มีข้อมูลแถวละ 1 รายการเบิก (วันที่ จุด แผนก กลุ่มอาการ ยา จำนวน) ไม่มีชื่อบุคคล พร้อมตารางยา → กลุ่มอาการที่ใช้</p>
       </>)}
@@ -125,7 +125,7 @@ function BarList({ rows, color }: { rows: [string, number][]; color: string }) {
       <li key={label} className="text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-center sm:gap-2">
         <span className="block text-gray-800 sm:truncate" title={label}>{label}</span>
         <span className="flex items-center gap-2 sm:contents">
-          <span className="flex-1 h-2.5 rounded-sm bg-gray-100 overflow-hidden"><span className="block h-full rounded-sm" style={{ width: `${(n / max) * 100}%`, background: color }} /></span>
+          <span className="flex-1 h-2.5 rounded-full bg-gray-100 overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${(n / max) * 100}%`, background: color, opacity: n === max ? 1 : 0.7 }} /></span>
           <span className="tabular-nums text-gray-700 w-10 text-right">{fmtInt(n)}</span>
         </span>
       </li>))}</ul>

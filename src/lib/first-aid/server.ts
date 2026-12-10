@@ -863,7 +863,7 @@ async function manageDefaultImages(db: DB, companyId: string, actor: ToolsActor,
 
 // ── Admin overview: every company that uses First Aid on one page ─────────────────────────────────────────────
 const shiftMonth = (period: string, delta: number) => { const [y, m] = period.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + delta, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
-const overviewPersonKey = (document: Row) => { const p = (document.recipient_person || document.requester) as Row | null; if (!p) return ''; const k = String(p.id || p.code || p.name || '').trim().toLocaleLowerCase(); return k ? `${k}|${String(p.department || '').trim()}` : ''; };
+const overviewPersonKey = (document: Row) => { const p = (document.recipient_person || document.requester) as Row | null; if (!p) return ''; const k = String(p.id || p.code || p.name || '').trim().toLocaleLowerCase(); return k && k !== FA_ANON_NAME ? `${k}|${String(p.department || '').trim()}` : ''; };
 const overviewPeople = (documents: Row[]) => new Set(documents.map(overviewPersonKey).filter(Boolean)).size;
 
 type OverviewFilter = { eq(key: string, value: unknown): OverviewFilter; is(key: string, value: null): OverviewFilter; gte(key: string, value: string): OverviewFilter; lte(key: string, value: string): OverviewFilter };
