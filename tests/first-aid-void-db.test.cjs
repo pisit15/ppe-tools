@@ -130,3 +130,19 @@ test('cancelling a dispense ticket still returns its stock, and a cancelled rece
   assert.equal((await voidIssue(f,ticket.document.id)).already,true);
   assert.equal(await stock(f),10);
 });
+
+test('unit change: refused while stock or a live record uses it, allowed once all of it was cancelled and nothing is left',async()=>{
+  const f=await fixture();
+  const unit=async()=>(await db.query('select unit from fa_items where id=$1',[f.item])).rows[0].unit;
+  const r=await receive(f,10); const t=await issue(f,4);
+  await assert.rejects(db.query(`update fa_items set unit='box' where id=$1`,[f.item]),/ไม่สามารถเปลี่ยนหน่วยนับ/);   // 6 in stock
+  await voidIssue(f,t.document.id);                                                                               // 10 back in stock
+  await assert.rejects(db.query(`update fa_items set unit='box' where id=$1`,[f.item]),/ไม่สามารถเปลี่ยนหน่วยนับ/);   // receipt still live
+  await voidReceive(f,r.document.id);                                                                             // lot back to 0, both cancelled
+  await db.query(`update fa_items set unit='box' where id=$1`,[f.item]);
+  assert.equal(await unit(),'box');
+  // a live record with no stock left still locks it: a dispensed bottle stays counted in the old unit
+  const g=await fixture(); await receive(g,2); await issue(g,2);
+  assert.equal(await stock(g),0);
+  await assert.rejects(db.query(`update fa_items set unit='box' where id=$1`,[g.item]),/ไม่สามารถเปลี่ยนหน่วยนับ/);
+});

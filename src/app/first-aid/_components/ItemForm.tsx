@@ -125,7 +125,8 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
       await refresh(); onSaved(r.id);
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   }
-  const locked = !!item && (state?.lots.some(l => l.itemId === item.id) || state?.events.some(e => e.itemId === item.id));
+  // Same rule as the database guard: the unit is fixed once something is in stock or a record that is not cancelled uses it (state.events leaves cancelled ones out).
+  const locked = !!item && (state?.lots.some(l => l.itemId === item.id && l.quantity !== 0) || state?.events.some(e => e.itemId === item.id));
   return (
     <Modal open={open} onClose={onClose} title={item ? `แก้ไข · ${item.name}` : 'เพิ่มยา / เวชภัณฑ์'} footer={<div className="flex justify-end gap-2"><button type="button" className={btnSecondary} onClick={onClose}>ปิด</button><button type="button" className={btnPrimary} style={{ background: FA_GREEN }} disabled={saving} onClick={() => void save()}>{saving ? 'กำลังบันทึก…' : 'บันทึก'}</button></div>}>
       <div className="grid gap-4 sm:grid-cols-[1fr_220px]">
