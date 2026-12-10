@@ -32,7 +32,7 @@ export async function loadHistory(company: string, from: string, to: string, ext
   return getJson<{ from: string; to: string; events: FaEvent[]; truncated: boolean }>(`/api/first-aid/history?${q}`);
 }
 
-export { expiryDays, usableLots, pendingLots, expiredLots, balance, minFor, itemStatus, personLabel, openedContainers, addDays, isDispensable, physicalQty, statusLabel, writeOffReason, type ItemStatus, type OpenedInfo } from '@/lib/first-aid/model';
+export { expiryDays, usableLots, pendingLots, expiredLots, balance, minFor, itemStatus, personLabel, openedContainers, openedUseLabel, addDays, isDispensable, physicalQty, statusLabel, writeOffReason, type ItemStatus, type OpenedInfo } from '@/lib/first-aid/model';
 export const KIND_LABEL: Record<FaEvent['kind'], string> = { issue: 'จ่าย', receive: 'รับเข้า', transfer: 'โอน', dispose: 'ตัดทิ้ง' };
 export const fmtInt = (n: number) => n.toLocaleString('th-TH');
 export { cleanGeneric } from '@/lib/first-aid/browse';

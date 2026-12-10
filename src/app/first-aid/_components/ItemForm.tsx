@@ -92,7 +92,7 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
   // Standard choices first (a company with no items yet still gets a list), then whatever this company already uses.
   const categories = useMemo(() => [...new Set([...BASE_CATEGORIES, ...(state?.items || []).map(i => i.category).sort((a, b) => a.localeCompare(b, 'th'))])], [state]);
   const units = useMemo(() => [...new Set([...BASE_UNITS, ...(state?.items || []).map(i => i.unit).sort((a, b) => a.localeCompare(b, 'th'))])], [state]);
-  const [form, setForm] = useState({ name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '' as FaIcon, dispenseMode: 'unit' as DispenseMode, openLifeDays: '' });
+  const [form, setForm] = useState({ name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '' as FaIcon, dispenseMode: 'unit' as DispenseMode, openLifeDays: '', containerMl: '', useMl: '' });
   const [saving, setSaving] = useState(false); const [err, setErr] = useState('');
   const [draft, setDraft] = useState<FaItem | null>(item);
   // The minimum every screen reads is the one of each point; the item's own number is the standard a point starts from.
@@ -102,13 +102,15 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
   const solo = state?.locations.length === 1 && pointRows.length === 1 ? pointRows[0] : null;
   const soloMin = solo ? solo.min : null;
   const [pointEdits, setPointEdits] = useState<Record<string, number>>({});
+  // "Betadine scrub 500 ml" → 500, used when the size box is left empty.
+  const sizeFromName = useMemo(() => { const m = /(\d{1,6})\s*(ml|มล\.?|cc)\b/i.exec(form.name); return m ? Number(m[1]) : 0; }, [form.name]);
   // One id per "add" attempt: stable while the form stays open (a retry cannot create two items), new each time it opens.
   // The form stays mounted between uses, so a single id made the second new item of a visit fail.
   const [createId, setCreateId] = useState(() => (typeof crypto !== 'undefined' ? crypto.randomUUID() : ''));
   useEffect(() => {
     if (!open) return;
     setDraft(item); setErr(''); setPointEdits({}); if (!item) setCreateId(crypto.randomUUID());
-    setForm(item ? { name: item.name, generic: item.generic, description: item.description, category: item.category, unit: item.unit, min: soloMin ?? item.min, trackExpiry: item.trackExpiry, icon: item.icon, dispenseMode: item.dispenseMode, openLifeDays: item.openLifeDays ? String(item.openLifeDays) : '' } : { name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '', dispenseMode: 'unit', openLifeDays: '' });
+    setForm(item ? { name: item.name, generic: item.generic, description: item.description, category: item.category, unit: item.unit, min: soloMin ?? item.min, trackExpiry: item.trackExpiry, icon: item.icon, dispenseMode: item.dispenseMode, openLifeDays: item.openLifeDays ? String(item.openLifeDays) : '', containerMl: item.containerMl ? String(item.containerMl) : '', useMl: item.useMl ? String(item.useMl) : '' } : { name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '', dispenseMode: 'unit', openLifeDays: '', containerMl: '', useMl: '' });
   }, [open, item, soloMin]);
   // What a point's box shows: the number typed for it here, or what saving will leave there — a point still on the
   // item's old standard follows the new one (the same rule the server applies), any other point keeps its own.
@@ -118,6 +120,7 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
     setSaving(true); setErr('');
     try {
       const r = await manage<{ ok: true; id: string }>(company, { action: 'item', ...(item ? { id: item.id } : { createId }), name: form.name.trim(), generic: form.generic.trim(), description: form.description.trim(), category: form.category.trim() || 'ยา', unit: form.unit.trim() || 'ชิ้น', min: Number(form.min) || 0, trackExpiry: form.trackExpiry, icon: form.icon, dispenseMode: form.dispenseMode, openLifeDays: form.dispenseMode === 'shared' && form.openLifeDays ? Number(form.openLifeDays) : null,
+        containerMl: form.dispenseMode === 'shared' && (form.containerMl || sizeFromName) ? Number(form.containerMl || sizeFromName) : null, useMl: form.dispenseMode === 'shared' && form.useMl ? Number(form.useMl) : null,
         ...(item && solo ? { points: [{ locationId: solo.locationId, min: Number(form.min) || 0 }] } : item && Object.keys(pointEdits).length ? { points: Object.entries(pointEdits).map(([locationId, min]) => ({ locationId, min })) } : {}) });
       await refresh(); onSaved(r.id);
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
@@ -148,6 +151,14 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
             <span className={labelClass}>วิธีจ่าย</span>
             <div className="grid gap-1.5">{DISPENSE_MODES.map(m => <label key={m.id} className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm cursor-pointer" style={{ borderColor: form.dispenseMode === m.id ? FA_GREEN : '#E5E7EB', background: form.dispenseMode === m.id ? `${FA_GREEN}0D` : '#fff' }}><input type="radio" name="if-mode" className="mt-1 h-4 w-4" checked={form.dispenseMode === m.id} onChange={() => setForm(f => ({ ...f, dispenseMode: m.id, ...(m.id === 'fixed' && !item ? { trackExpiry: false } : {}) }))} /><span><b className="text-gray-900">{m.label}</b><span className="block text-xs text-gray-500">{m.hint}</span></span></label>)}</div>
             {form.dispenseMode === 'shared' && <div className="mt-2 flex items-center gap-2 text-sm"><label htmlFor="if-life" className="text-gray-700">อายุหลังเปิดขวด</label><input id="if-life" type="number" min={1} max={3650} className={`${inputClass} w-24`} value={form.openLifeDays} onChange={e => setForm(f => ({ ...f, openLifeDays: e.target.value }))} placeholder="เช่น 28" /><span className="text-gray-500">วัน <span className="text-xs text-gray-500">(เว้นว่าง = ใช้วันหมดอายุบนฉลากอย่างเดียว · ยาล้างตาส่วนใหญ่ 28 วัน)</span></span></div>}
+            {form.dispenseMode === 'shared' && (
+              <div className="mt-2 rounded-lg bg-gray-50 p-2.5 text-sm">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <label className="flex items-center gap-2"><span className="text-gray-700">ขนาดขวด</span><input type="number" min={1} max={100000} className={`${inputClass} w-24`} value={form.containerMl} placeholder={sizeFromName ? String(sizeFromName) : 'เช่น 500'} onChange={e => setForm(f => ({ ...f, containerMl: e.target.value }))} aria-label="ขนาดขวด (ml)" /><span className="text-gray-500">ml</span></label>
+                  <label className="flex items-center gap-2"><span className="text-gray-700">ใช้ครั้งละประมาณ</span><input type="number" min={1} max={10000} className={`${inputClass} w-24`} value={form.useMl} placeholder="เช่น 30" onChange={e => setForm(f => ({ ...f, useMl: e.target.value }))} aria-label="ใช้ครั้งละประมาณ (ml)" /><span className="text-gray-500">ml</span></label>
+                </div>
+                <p className="mt-1.5 text-xs text-gray-500">ใช้ประมาณว่าขวดที่เปิดอยู่เหลือเท่าไร เช่น “ใช้ไป 8 ครั้ง ≈ 240/500 ml” และเตือน “ใกล้หมด” เมื่อถึง 80% · สต็อกยังนับเป็น{form.unit || 'ขวด'}เหมือนเดิม · เว้นว่างได้{sizeFromName && !form.containerMl ? ` · ขนาดขวดอ่านจากชื่อได้ ${sizeFromName} ml` : ''}</p>
+              </div>)}
           </div>
           <div><span className={labelClass}>ไอคอนสำรอง (ใช้เมื่อไม่มีรูป · เว้นว่าง = ระบบเลือกให้)</span><IconPicker value={form.icon} onChange={v => setForm(f => ({ ...f, icon: f.icon === v ? '' : v }))} /></div>
           {err && <p className="text-sm" style={{ color: VIZ.accent }}>{err}</p>}

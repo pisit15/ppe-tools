@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import type { FaItem, FirstAidEmployee, TransactionLine } from '@/lib/first-aid/types';
-import { isDispensable, type OpenedInfo } from '@/lib/first-aid/model';
+import { isDispensable, openedUseLabel, type OpenedInfo } from '@/lib/first-aid/model';
 import { SYMPTOMS, itemGroup, matchesSymptom } from '@/lib/first-aid/browse';
 import { DISPENSE_REASONS } from '@/lib/first-aid/health';
 import { FA_GREEN, ItemImage, VIZ, fmtInt, itemSub, thaiDate } from './fa';
@@ -103,9 +103,9 @@ export function PickBoard({ items: allItems, avail, opened, cart, onChange, freq
             return (
               <div key={i.id} className={cardClass(active, out)} style={active ? { background: `${FA_GREEN}0D` } : undefined}>
                 <button type="button" disabled={out || full || !inUse} onClick={() => onChange(i.id, qty + 1)} className="flex-1 flex flex-col justify-start text-left disabled:cursor-not-allowed" aria-label={`ใช้ ${i.name} 1 ครั้ง`}>
-                  <div className="relative"><ItemImage item={i} size="100%" aspect={aspect} rounded={12} iconBottom={compact} />{badge(out ? 'หมด' : op?.expired ? 'เปิดเกินกำหนด' : inUse ? 'เปิดใช้อยู่' : 'ยังไม่เปิดขวด', out ? 'out' : op?.expired ? 'warn' : 'ok')}</div>
+                  <div className="relative"><ItemImage item={i} size="100%" aspect={aspect} rounded={12} iconBottom={compact} />{badge(out ? 'หมด' : op?.expired ? 'เปิดเกินกำหนด' : inUse && op!.nearlyEmpty ? 'ขวดใกล้หมด' : inUse ? 'เปิดใช้อยู่' : 'ยังไม่เปิดขวด', out ? 'out' : op?.expired || (inUse && op!.nearlyEmpty) ? 'warn' : 'ok')}</div>
                   {title(i)}
-                  <div className="mt-0.5 text-xs leading-snug" style={{ color: op?.expired ? VIZ.accent : VIZ.lightText }}>{[inUse && op!.until ? `ใช้ได้ถึง ${thaiDate(op!.until, { short: true })}` : op?.expired && op.until ? `เกินกำหนด ${thaiDate(op.until, { short: true })}` : '', a > 0 ? `สำรอง ${fmtInt(a)} ${i.unit}` : ''].filter(Boolean).join(' · ')}</div>
+                  <div className="mt-0.5 text-xs leading-snug" style={{ color: op?.expired ? VIZ.accent : VIZ.lightText }}>{[inUse ? openedUseLabel(op!) : '', inUse && op!.until ? `ใช้ได้ถึง ${thaiDate(op!.until, { short: true })}` : op?.expired && op.until ? `เกินกำหนด ${thaiDate(op.until, { short: true })}` : '', a > 0 ? `สำรอง ${fmtInt(a)} ${i.unit}` : ''].filter(Boolean).join(' · ')}</div>
                 </button>
                 <div className="mt-2 flex flex-col gap-1.5">
                   {!out && a > 0 && (openQty > 0

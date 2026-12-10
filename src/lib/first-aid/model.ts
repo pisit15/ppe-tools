@@ -25,7 +25,14 @@ export function minFor(thresholds: FaThreshold[], item: FaItem, locationId = 'al
   return ts.length ? ts.reduce((s, t) => s + t.min, 0) : item.min || 0;
 }
 /** The shared container opened at one point (or the soonest-expiring one across points). `until` = min(label expiry, opened + open life). */
-export type OpenedInfo = { locationId: string; openedAt: string; lotCode: string; until: string | null; days: number | null; expired: boolean };
+export type OpenedInfo = { locationId: string; openedAt: string; lotCode: string; until: string | null; days: number | null; expired: boolean;
+  /** Uses since opened; with the item's bottle size and amount per use, the estimated ml used (capped at the size) and whether it is nearly empty (≥ 80 %). */
+  uses: number; usedMl: number | null; containerMl: number | null; nearlyEmpty: boolean };
+/** "ใช้ไป 8 ครั้ง ≈ 240/500 ml" — the line every screen shows for an opened bottle. Empty when no use was recorded. */
+export function openedUseLabel(o: Pick<OpenedInfo, 'uses' | 'usedMl' | 'containerMl'>) {
+  if (!o.uses) return '';
+  return o.usedMl != null && o.containerMl ? `ใช้ไป ${o.uses} ครั้ง ≈ ${o.usedMl}/${o.containerMl} ml` : `ใช้ไป ${o.uses} ครั้ง`;
+}
 export function addDays(date: string, days: number) { return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10); }
 export function openedContainers(state: Pick<FaState, 'thresholds' | 'items' | 'asOf'>, itemId: string, locationId = 'all'): OpenedInfo[] {
   const item = state.items.find(i => i.id === itemId);
@@ -34,7 +41,10 @@ export function openedContainers(state: Pick<FaState, 'thresholds' | 'items' | '
     const byLife = item.openLifeDays ? addDays(t.openedAt!, item.openLifeDays) : null;
     const until = [byLife, t.openedExpiry].filter((d): d is string => !!d).sort()[0] || null;
     const days = expiryDays(until, state.asOf);
-    return { locationId: t.locationId, openedAt: t.openedAt!, lotCode: t.openedLotCode, until, days, expired: days !== null && days < 0 };
+    const uses = t.openedUses || 0;
+    const usedMl = item.useMl ? Math.min(uses * item.useMl, item.containerMl || Infinity) : null;
+    const nearlyEmpty = usedMl != null && !!item.containerMl && usedMl >= item.containerMl * 0.8;
+    return { locationId: t.locationId, openedAt: t.openedAt!, lotCode: t.openedLotCode, until, days, expired: days !== null && days < 0, uses, usedMl, containerMl: item.containerMl ?? null, nearlyEmpty };
   }).sort((a, b) => (a.until || '9999').localeCompare(b.until || '9999'));
 }
 export type ItemStatus = { key: ItemStatusKey; balance: number; min: number; nearest: FaLot | null; expiredQty: number; pendingQty: number; opened: OpenedInfo | null };

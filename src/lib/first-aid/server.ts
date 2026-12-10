@@ -14,7 +14,7 @@ type DB = ReturnType<typeof getSupabaseServer>;
 type Row = Record<string, any>;
 // public_token is read only to tell whether the QR can be shown again; mapLocation never copies it out.
 const LOCATION_COLUMNS = 'id,company_id,name,type,area,issue_mode,last_checked,inspection_issue,active,public_token_hash,public_token,require_requester';
-const ITEM_COLUMNS = 'id,company_id,name,generic,category,unit,min,track_expiry,active,description,icon,image_path,image_source,dispense_mode,open_life_days';
+const ITEM_COLUMNS = 'id,company_id,name,generic,category,unit,min,track_expiry,active,description,icon,image_path,image_source,dispense_mode,open_life_days,container_ml,use_ml';
 const THRESHOLD_COLUMNS = 'id,item_id,location_id,min,opened_at,opened_lot_code,opened_expiry';
 export const FA_IMAGE_BUCKET = 'first-aid-images';
 const IMAGE_URL_SECONDS = 60 * 60;
@@ -117,7 +117,7 @@ export function guessIcon(row: { name?: string; category?: string; unit?: string
   return 'other';
 }
 function mapItem(row: Row, imageUrl: string | null = null, imageDefault = false): FaItem {
-  return { id: row.id, name: row.name, generic: row.generic || '', description: row.description || '', category: row.category, unit: row.unit, min: row.min, trackExpiry: row.track_expiry, icon: (row.icon as FaIcon) || guessIcon(row), imageUrl, hasImage: !!row.image_path, imageDefault, imageSource: row.image_source || '', dispenseMode: row.dispense_mode === 'shared' || row.dispense_mode === 'fixed' ? row.dispense_mode : 'unit', openLifeDays: row.open_life_days ?? null };
+  return { id: row.id, name: row.name, generic: row.generic || '', description: row.description || '', category: row.category, unit: row.unit, min: row.min, trackExpiry: row.track_expiry, icon: (row.icon as FaIcon) || guessIcon(row), imageUrl, hasImage: !!row.image_path, imageDefault, imageSource: row.image_source || '', dispenseMode: row.dispense_mode === 'shared' || row.dispense_mode === 'fixed' ? row.dispense_mode : 'unit', openLifeDays: row.open_life_days ?? null, containerMl: row.container_ml ?? null, useMl: row.use_ml ?? null };
 }
 /** Shared default pictures live under this prefix of the private bucket; no company id can equal it (ids have no dot). */
 const DEFAULT_IMAGE_PREFIX = 'shared.defaults/';
@@ -151,6 +151,29 @@ async function mapDefaultImages(db: DB, defaults: DefaultRow[]): Promise<FaDefau
 }
 function mapLot(row: Row) { return { id: row.id, itemId: row.item_id, locationId: row.location_id, code: row.code, expiry: row.expiry, quantity: row.quantity }; }
 function mapThreshold(row: Row) { return { itemId: row.item_id, locationId: row.location_id, min: row.min, openedAt: row.opened_at ?? null, openedLotCode: row.opened_lot_code || '', openedExpiry: row.opened_expiry ?? null }; }
+/**
+ * Uses recorded on each opened shared bottle since it was opened: the "use" lines after the latest "open" line of that
+ * item at that point, cancelled tickets left out. Read-only, for the "≈ left in the bottle" estimate.
+ */
+async function withOpenedUses(db: DB, companyId: string, thresholds: Row[], items: Row[]): Promise<ReturnType<typeof mapThreshold>[]> {
+  const shared = new Set(items.filter(row => row.dispense_mode === 'shared').map(row => String(row.id)));
+  const open = thresholds.filter(row => row.opened_at && shared.has(String(row.item_id)));
+  const mapped = thresholds.map(mapThreshold);
+  if (!open.length) return mapped;
+  const since = open.map(row => String(row.opened_at)).sort()[0];
+  const rows: Row[] = check(await db.from('fa_movements').select('item_id,location_id,usage,quantity,created_at,document_id').eq('company_id', companyId).in('usage', ['open', 'use'])
+    .in('item_id', [...new Set(open.map(row => row.item_id))]).gte('created_at', `${since}T00:00:00+07:00`).order('created_at', { ascending: true }).limit(5000)) || [];
+  const docIds = [...new Set(rows.map(row => row.document_id))]; const voided = new Set<string>();
+  for (let offset = 0; offset < docIds.length; offset += 100) for (const d of check(await db.from('fa_documents').select('id').eq('company_id', companyId).in('id', docIds.slice(offset, offset + 100)).not('voided_at', 'is', null)) || []) voided.add(String(d.id));
+  const live = rows.filter(row => !voided.has(String(row.document_id)));
+  return mapped.map(t => {
+    if (!t.openedAt || !shared.has(String(t.itemId))) return t;
+    const here = live.filter(row => String(row.item_id) === String(t.itemId) && String(row.location_id) === String(t.locationId));
+    const lastOpen = here.filter(row => row.usage === 'open').pop();
+    const uses = here.filter(row => row.usage === 'use' && (!lastOpen || String(row.created_at) > String(lastOpen.created_at))).reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+    return { ...t, openedUses: uses };
+  });
+}
 function mapInspection(row: Row) { return { id: row.id, locationId: row.location_id, date: row.date, notes: row.notes || '', hasIssue: row.has_issue, ready: row.ready ?? !row.has_issue, lowItems: row.low_items || [], expiredLots: row.expired_lots || [] }; }
 function mapVisit(row: Row) { return { id: row.id, date: row.date, person: row.person, service: row.service, note: row.note || '', timeIn: row.time_in || '', timeOut: row.time_out || '' }; }
 
@@ -202,7 +225,7 @@ export async function loadFirstAidState(companyId: string, actor: ToolsActor) {
   const byId = new Map(documents.map(row => [row.id, row]));
   const [activeItems, archivedItems, defaultImages] = await Promise.all([mapItems(db, items.filter(row => row.active), defaults), mapItems(db, items.filter(row => !row.active), defaults), actor.isAdmin ? mapDefaultImages(db, defaults) : Promise.resolve([])]);
   return {
-    schemaVersion: 4, asOf: bangkokDate(), company, locations: locations.filter(row => row.active).map(mapLocation), archivedLocations: locations.filter(row => !row.active).map(mapLocation), items: activeItems, archivedItems, thresholds: thresholds.map(mapThreshold), lots: lots.map(mapLot),
+    schemaVersion: 4, asOf: bangkokDate(), company, locations: locations.filter(row => row.active).map(mapLocation), archivedLocations: locations.filter(row => !row.active).map(mapLocation), items: activeItems, archivedItems, thresholds: await withOpenedUses(db, companyId, thresholds, items), lots: lots.map(mapLot),
     events: movements.filter(row => byId.has(row.document_id) && !byId.get(row.document_id)!.voided_at).map(row => mapEvent(row, byId.get(row.document_id)!)),
     inspections: (check(inspectionResult) || []).map(mapInspection), visits: (visits || []).map(mapVisit), employees, departments, defaultImages,
     issueReports: [...(check(openReports) || []), ...(check(closedReports) || [])].map(mapIssueReport),
@@ -355,7 +378,7 @@ export async function loadPublicFirstAidState(token: string) {
   const ids = [...new Set([...lots.map(row => row.item_id), ...thresholds.map(row => row.item_id)])];
   const items: Row[] = [];
   for (let offset = 0; offset < ids.length; offset += 100) items.push(...check(await db.from('fa_items').select(ITEM_COLUMNS).eq('company_id', companyId).eq('active', true).in('id', ids.slice(offset, offset + 100))) || []);
-  return { schemaVersion: 4, asOf: bangkokDate(), company: { name: company.name, short: company.short, infirmary: false }, locations: [mapLocation({ ...location, public_token_hash: null })], items: await mapItems(db, items, await loadDefaultImages(db)), lots: lots.map(mapLot), thresholds: thresholds.map(mapThreshold), departments, events: [], inspections: [], visits: [], employees: [], permissions: { canManage: false, canClinical: false, public: true } };
+  return { schemaVersion: 4, asOf: bangkokDate(), company: { name: company.name, short: company.short, infirmary: false }, locations: [mapLocation({ ...location, public_token_hash: null })], items: await mapItems(db, items, await loadDefaultImages(db)), lots: lots.map(mapLot), thresholds: await withOpenedUses(db, companyId, thresholds, items), departments, events: [], inspections: [], visits: [], employees: [], permissions: { canManage: false, canClinical: false, public: true } };
 }
 
 const ISSUE_KIND_IDS = ['out', 'expired', 'damaged', 'other'];
@@ -432,15 +455,19 @@ export async function manageFirstAid(request: NextRequest) {
     return { ok: true, id: row.id };
   }
   if (action === 'item') {
-    allowedKeys(body, ['action', 'id', 'createId', 'name', 'generic', 'category', 'unit', 'min', 'trackExpiry', 'description', 'icon', 'dispenseMode', 'openLifeDays', 'points']);
+    allowedKeys(body, ['action', 'id', 'createId', 'name', 'generic', 'category', 'unit', 'min', 'trackExpiry', 'description', 'icon', 'dispenseMode', 'openLifeDays', 'containerMl', 'useMl', 'points']);
     // An older page that does not send the mode must not reset it: on update the mode is only written when given.
     const dispenseMode = body.dispenseMode == null ? null : text(body.dispenseMode, 'วิธีจ่าย', 10);
     if (dispenseMode !== null && !['unit', 'shared', 'fixed'].includes(dispenseMode)) throw new FirstAidInputError('วิธีจ่ายไม่ถูกต้อง');
     const openLifeDays = dispenseMode === 'shared' && body.openLifeDays != null && body.openLifeDays !== 0 ? integer(body.openLifeDays, 'อายุหลังเปิด (วัน)', 1, 3650) : null;
+    // Bottle size and amount per use (ml): only meaningful for shared bottles, display only. Empty or 0 clears them.
+    const ml = (value: unknown, label: string, max: number) => (dispenseMode === 'shared' && value != null && value !== '' && value !== 0 ? integer(value, label, 1, max) : null);
+    const containerMl = ml(body.containerMl, 'ปริมาณต่อขวด (ml)', 100000); const useMl = ml(body.useMl, 'ใช้ครั้งละประมาณ (ml)', 10000);
+    if (containerMl && useMl && useMl > containerMl) throw new FirstAidInputError('ปริมาณที่ใช้ต่อครั้งมากกว่าขนาดขวด');
     if (body.id && body.createId) throw new FirstAidInputError('เลือกแก้ไขหรือสร้างรายการอย่างใดอย่างหนึ่ง');
     const icon = text(body.icon, 'ไอคอน', 20, false);
     if (icon && !FA_ICONS.some(entry => entry.id === icon)) throw new FirstAidInputError('ไอคอนไม่ถูกต้อง');
-    const values = { name: text(body.name, 'ชื่อรายการ'), generic: text(body.generic, 'รายละเอียด', 200, false), category: text(body.category, 'หมวดหมู่', 80), unit: text(body.unit, 'หน่วยนับ', 40), min: integer(body.min ?? 0, 'จำนวนขั้นต่ำ'), track_expiry: bool(body.trackExpiry, true), description: text(body.description, 'คำอธิบายสั้น', 160, false), icon, ...(dispenseMode !== null || !body.id ? { dispense_mode: dispenseMode || 'unit', open_life_days: openLifeDays } : {}) };
+    const values = { name: text(body.name, 'ชื่อรายการ'), generic: text(body.generic, 'รายละเอียด', 200, false), category: text(body.category, 'หมวดหมู่', 80), unit: text(body.unit, 'หน่วยนับ', 40), min: integer(body.min ?? 0, 'จำนวนขั้นต่ำ'), track_expiry: bool(body.trackExpiry, true), description: text(body.description, 'คำอธิบายสั้น', 160, false), icon, ...(dispenseMode !== null || !body.id ? { dispense_mode: dispenseMode || 'unit', open_life_days: openLifeDays, container_ml: containerMl, use_ml: useMl } : {}) };
     // Minimums the form shows per point (only for points that already hold the item). Sent when the person set one directly.
     if (body.points != null && (!Array.isArray(body.points) || body.points.length > 50)) throw new FirstAidInputError('ขั้นต่ำรายจุดไม่ถูกต้อง');
     const points = ((body.points as unknown[] | undefined) || []).map(value => { const point = record(value); allowedKeys(point, ['locationId', 'min']); return { locationId: uuid(point.locationId, 'รหัสจุด'), min: integer(point.min, 'จำนวนขั้นต่ำ') }; });

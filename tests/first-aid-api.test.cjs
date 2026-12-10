@@ -49,6 +49,7 @@ function fakeDb(tables) {
       lte(key, value) { filters.push(['lte', key, value]); return this; },
       neq(key, value) { filters.push(['neq', key, value]); return this; },
       in(key, value) { filters.push(['in', key, value]); return this; },
+      not(key, op, value) { filters.push(['not_is', key, value]); return this; },
       order() { return this; },
       range(start, end) { range = [start, end]; return this; },
       limit(value) { limit = value; return this; },
@@ -58,7 +59,7 @@ function fakeDb(tables) {
       upsert(value) { mutation = 'upsert'; payload = value; return this; },
       then(resolve, reject) {
         calls.push({ table, filters: structuredClone(filters), columns: this.columns, mutation, payload });
-        let rows = (tables[table] || []).filter(row => filters.every(([op, key, value]) => op === 'in' ? value.includes(row[key]) : op === 'gt' ? row[key] > value : op === 'gte' ? row[key] >= value : op === 'lte' ? row[key] <= value : op === 'neq' ? row[key] !== value : op === 'is' ? (row[key] ?? null) === value : row[key] === value));
+        let rows = (tables[table] || []).filter(row => filters.every(([op, key, value]) => op === 'in' ? value.includes(row[key]) : op === 'gt' ? row[key] > value : op === 'gte' ? row[key] >= value : op === 'lte' ? row[key] <= value : op === 'neq' ? row[key] !== value : op === 'is' ? (row[key] ?? null) === value : op === 'not_is' ? (row[key] ?? null) !== value : row[key] === value));
         if (mutation === 'insert') { const row = { id: randomUUID(), ...payload }; (tables[table] ||= []).push(row); rows = [row]; }
         if (mutation === 'update') rows.forEach(row => Object.assign(row, payload));
         if (mutation === 'upsert') rows = [{ id: randomUUID(), ...payload }];
@@ -398,6 +399,28 @@ test('notify settings: the actions accept only account keys, need a person befor
   const again = await server.manageFirstAid(request('manage', { action: 'notify-load' }));
   assert.deepEqual(again.candidates.map(c => [c.key, c.name]), [[`company_users:${mine}`, 'พยาบาล'], [`company_users:${film}`, 'วนัชพร'], ['admin_accounts:3', 'Super Admin (jobs)']]);
   assert.equal(JSON.stringify(again).includes('hash-'), false);
+});
+
+test('shared bottles: uses since the last opening give an estimate of what is left; ml numbers are checked and only kept for shared items', async () => {
+  const model = load('src/lib/first-aid/model.ts');
+  const item = { id: 'b', name: 'Betadine scrub 500 ml', unit: 'ขวด', dispenseMode: 'shared', openLifeDays: null, containerMl: 500, useMl: 30, trackExpiry: true, min: 0 };
+  const state = (uses, extra = {}) => ({ asOf: '2026-12-10', items: [{ ...item, ...extra }], thresholds: [{ itemId: 'b', locationId: 'L', min: 0, openedAt: '2026-12-01', openedLotCode: 'A', openedExpiry: '2028-01-01', openedUses: uses }] });
+  let o = model.openedContainers(state(8), 'b', 'L')[0];
+  assert.equal(model.openedUseLabel(o), 'ใช้ไป 8 ครั้ง ≈ 240/500 ml'); assert.equal(o.nearlyEmpty, false);
+  o = model.openedContainers(state(14), 'b', 'L')[0];
+  assert.equal(o.usedMl, 420); assert.equal(o.nearlyEmpty, true);
+  assert.equal(model.openedContainers(state(40), 'b', 'L')[0].usedMl, 500); // never more than the bottle
+  assert.equal(model.openedUseLabel(model.openedContainers(state(3, { useMl: null }), 'b', 'L')[0]), 'ใช้ไป 3 ครั้ง'); // no amount set: the count alone
+  assert.equal(model.openedUseLabel(model.openedContainers(state(0), 'b', 'L')[0]), '');
+
+  // the item action: ml numbers kept for a shared item, cleared for any other mode, use larger than the bottle refused
+  const body = extra => ({ action: 'item', id: ids.item, name: 'Gauze', category: 'เวชภัณฑ์', unit: 'ซอง', min: 0, trackExpiry: true, dispenseMode: 'shared', ...extra });
+  await server.manageFirstAid(request('manage', body({ containerMl: 500, useMl: 30 })));
+  assert.deepEqual([db.tables.fa_items[0].container_ml, db.tables.fa_items[0].use_ml], [500, 30]);
+  await assert.rejects(server.manageFirstAid(request('manage', body({ containerMl: 100, useMl: 300 }))), /มากกว่าขนาดขวด/);
+  await assert.rejects(server.manageFirstAid(request('manage', body({ useMl: -5 }))), error => error.status === 400);
+  await server.manageFirstAid(request('manage', body({ dispenseMode: 'unit', containerMl: 500, useMl: 30 })));
+  assert.deepEqual([db.tables.fa_items[0].container_ml, db.tables.fa_items[0].use_ml], [null, null]);
 });
 
 test('a unit cannot change after any lot or movement exists, including zero stock', async () => {
