@@ -34,16 +34,19 @@ const hasFirstAid = (row: Row) => !Array.isArray(row.allowed_modules) || row.all
 
 /**
  * Linked LINE accounts that may receive this company's messages: active accounts of the company with the First Aid
- * module, and group admins. Keyed by account. `lineUserId` is only used inside this module, never sent to a page.
+ * module, and group admins. Keyed by account. `lineUserIds` are only used inside this module, never sent to a page.
  *
  * One person often has an account in several companies (the admin "หลายบริษัท" flow: same table, same username, same
  * password hash — the rule of accountCompanies.ts) but linked LINE through only one of them. Such a person counts as
  * linked for every company where they have an account, under that company's own account key.
  */
-async function linkedAccounts(db: DB, companyId: string): Promise<(NotifyCandidate & { lineUserId: string })[]> {
-  const out: (NotifyCandidate & { lineUserId: string })[] = [];
-  const seen = new Set<string>();
-  const push = (c: NotifyCandidate & { lineUserId: string }) => { if (!seen.has(c.key)) { seen.add(c.key); out.push(c); } };
+async function linkedAccounts(db: DB, companyId: string): Promise<(NotifyCandidate & { lineUserIds: string[] })[]> {
+  // One account can be linked from more than one LINE user (a person with two phones or two LINE accounts): each gets the message.
+  const out: (NotifyCandidate & { lineUserIds: string[] })[] = [];
+  const push = (c: NotifyCandidate, lineUserId: string) => {
+    const found = out.find(o => o.key === c.key);
+    if (!found) out.push({ ...c, lineUserIds: [lineUserId] }); else if (!found.lineUserIds.includes(lineUserId)) found.lineUserIds.push(lineUserId);
+  };
   // Group admins: linked directly.
   const { data: adminLinks, error: adminErr } = await db.from('line_links').select('line_user_id,account_id').eq('account_source', 'admin_accounts');
   if (adminErr) throw adminErr;
@@ -52,7 +55,7 @@ async function linkedAccounts(db: DB, companyId: string): Promise<(NotifyCandida
     if (error) throw error;
     for (const link of adminLinks as Row[]) {
       const acc = ((admins || []) as Row[]).find(a => String(a.id) === String(link.account_id));
-      if (acc && acc.is_active !== false) push({ key: `admin_accounts:${acc.id}`, name: acc.display_name && acc.display_name !== acc.username ? `${acc.display_name} (${acc.username})` : String(acc.username), companyId: 'admin', admin: true, lineUserId: String(link.line_user_id) });
+      if (acc && acc.is_active !== false) push({ key: `admin_accounts:${acc.id}`, name: acc.display_name && acc.display_name !== acc.username ? `${acc.display_name} (${acc.username})` : String(acc.username), companyId: 'admin', admin: true }, String(link.line_user_id));
     }
   }
   for (const source of ['company_users', 'tools_users'] as const) {
@@ -68,10 +71,10 @@ async function linkedAccounts(db: DB, companyId: string): Promise<(NotifyCandida
     if (otherErr) throw otherErr;
     for (const acc of mine) {
       const name = String(acc.display_name || acc.username);
-      const direct = ((links || []) as Row[]).find(l => String(l.company_id) === companyId && String(l.account_id) === String(acc.id));
       const sameUser = (o: Row) => o.is_active !== false && !!acc.password && o.password === acc.password && String(o.username).toLowerCase() === String(acc.username).toLowerCase();
-      const via = direct || elsewhere.find(l => ((others || []) as Row[]).some(o => String(o.id) === String(l.account_id) && sameUser(o)));
-      if (via) push({ key: `${source}:${acc.id}`, name, companyId, admin: false, lineUserId: String(via.line_user_id) });
+      const via = [...((links || []) as Row[]).filter(l => String(l.company_id) === companyId && String(l.account_id) === String(acc.id)),
+        ...elsewhere.filter(l => ((others || []) as Row[]).some(o => String(o.id) === String(l.account_id) && sameUser(o)))];
+      for (const l of via) push({ key: `${source}:${acc.id}`, name, companyId, admin: false }, String(l.line_user_id));
     }
   }
   return out.sort((a, b) => Number(a.admin) - Number(b.admin) || a.name.localeCompare(b.name, 'th'));
@@ -89,7 +92,7 @@ export async function loadNotifySettings(db: DB, companyId: string): Promise<Not
   return {
     enabled: !!s?.notify_enabled,
     people: ((s?.notify_line_people as string[] | null) || []).filter(k => !!parsePersonKey(k)),
-    candidates: candidates.map(({ lineUserId: _drop, ...c }) => { void _drop; return c; }),
+    candidates: candidates.map(({ lineUserIds: _drop, ...c }) => { void _drop; return c; }),
     recent: ((log || []) as Row[]).map(r => ({ at: String(r.sent_at), kind: String(r.kind), target: names.get(String(r.target)) || 'ผู้รับที่ไม่ได้อยู่ในรายชื่อแล้ว', ok: Number(r.http_status) >= 200 && Number(r.http_status) < 300, error: String(r.error || '').slice(0, 120) })),
   };
 }
@@ -104,9 +107,15 @@ export async function saveNotifySettings(db: DB, companyId: string, enabled: boo
   return chosen;
 }
 
-async function send(db: DB, companyId: string, documentId: string | null, kind: 'issue' | 'test', key: string, lineUserId: string, message: LineMessage): Promise<SendResult> {
+async function send(db: DB, companyId: string, documentId: string | null, kind: 'issue' | 'test', key: string, lineUserIds: string[], message: LineMessage): Promise<SendResult> {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
-  const result: SendResult = token ? await pushMessages(lineUserId, [message], token) : { status: 0, error: 'LINE_CHANNEL_ACCESS_TOKEN missing' };
+  let result: SendResult = { status: 0, error: 'LINE_CHANNEL_ACCESS_TOKEN missing' };
+  // One log line per account: the first failure is kept, otherwise the last success.
+  if (token) {
+    const results: SendResult[] = [];
+    for (const id of lineUserIds) results.push(await pushMessages(id, [message], token));
+    result = results.find(r => r.status < 200 || r.status >= 300) || results[results.length - 1] || { status: 0, error: 'no LINE user' };
+  }
   // The log names the account, not the LINE user id.
   await db.from('fa_notify_log').insert([{ company_id: companyId, document_id: documentId, kind, channel: 'line', target: key, http_status: result.status, error: result.error || null }]);
   return result;
@@ -224,7 +233,7 @@ export async function notifyDispense(db: DB, companyId: string, documentId: stri
     const recipients = (await linkedAccounts(db, companyId)).filter(c => people.includes(c.key));
     if (!recipients.length) return;
     const message = dispenseMessage({ ...d, stock: await pointStock(db, companyId, d.locationId, d.asOf) });
-    for (const r of recipients) await send(db, companyId, documentId, 'issue', r.key, r.lineUserId, message);
+    for (const r of recipients) await send(db, companyId, documentId, 'issue', r.key, r.lineUserIds, message);
   } catch (e) { console.error('first aid notify failed', e instanceof Error ? e.message : e); }
 }
 
@@ -237,5 +246,5 @@ export async function notifyTest(db: DB, companyId: string, key: string): Promis
   const now = bangkok(new Date().toISOString());
   const stock = loc ? await pointStock(db, companyId, String(loc.id), now.slice(0, 10)) : [];
   const message = dispenseMessage({ company: String(co?.company_name || companyId.toUpperCase()), point: String(loc?.name || 'จุดปฐมพยาบาล'), date: now.slice(0, 10), time: now.slice(11, 16), who: 'ตัวอย่าง (ข้อความทดสอบ)', taken: [{ name: 'ตัวอย่างรายการยา', quantity: 1, unit: 'เม็ด', uses: false }], stock, test: true });
-  return send(db, companyId, null, 'test', r.key, r.lineUserId, message);
+  return send(db, companyId, null, 'test', r.key, r.lineUserIds, message);
 }
