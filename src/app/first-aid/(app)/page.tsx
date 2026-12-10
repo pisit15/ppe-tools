@@ -90,7 +90,7 @@ export default function ItemsPage() {
     st.key === 'pending' ? <button type="button" className={cls} onClick={() => { const lot = pendingLots(state, item.id, scope)[0]; if (lot) setLotEdit({ lot, item }); }}>ระบุวันที่</button>
       : item.dispenseMode === 'fixed' && st.key === 'expired' ? <button type="button" className={cls} onClick={() => { const lot = expiredLots(state, item.id, scope)[0]; if (lot) setLotEdit({ lot, item }); }}>ต่อวันครบกำหนด</button>
       : item.dispenseMode === 'fixed' && physicalQty(state, item.id, scope) > 0 ? <button type="button" className={cls} onClick={() => setWriteOff(item)}>ชำรุด / หาย</button>
-      : st.balance > 0 ? <button type="button" className={cls} style={{ color: FA_GREEN, borderColor: '#CFD8D1' }} onClick={() => setDispense(item)}>จ่าย</button>
+      : st.balance > 0 || (item.dispenseMode === 'shared' && !!st.opened && !st.opened.expired) ? <button type="button" className={cls} style={{ color: FA_GREEN, borderColor: '#CFD8D1' }} onClick={() => setDispense(item)}>จ่าย</button>
       : <Link href={`/first-aid/count?mode=receive&item=${item.id}`} className={cls} onClick={e => e.stopPropagation()}>รับเข้า</Link>;
   const pager = (
     <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-gray-600">
@@ -237,7 +237,7 @@ function ItemDetail({ item, onClose, onDispense, onWriteOff, onEdit, onLot, onAr
   }
   return (
     <Drawer open={!!item} onClose={onClose} title={<span className="flex items-center gap-3"><ItemImage item={item} size={48} rounded={12} />{item.name}</span>} subtitle={`${itemSub(item)} · หน่วย: ${item.unit}`}
-      footer={<div className="flex gap-2">{fixed ? <button type="button" className={`${btnSecondary} flex-1`} disabled={physicalQty(state, item.id) === 0} onClick={onWriteOff}>ชำรุด / หาย</button> : <button type="button" className={`${btnPrimary} flex-1`} style={{ background: FA_GREEN }} disabled={st.balance === 0} onClick={onDispense}>จ่าย</button>}<Link href={`/first-aid/count?mode=receive&item=${item.id}`} className={`${btnSecondary} flex-1`}>รับเข้า</Link><button type="button" className={btnSecondary} onClick={onEdit}><Pencil size={15} />แก้ไข</button></div>}>
+      footer={<div className="flex gap-2">{fixed ? <button type="button" className={`${btnSecondary} flex-1`} disabled={physicalQty(state, item.id) === 0} onClick={onWriteOff}>ชำรุด / หาย</button> : <button type="button" className={`${btnPrimary} flex-1`} style={{ background: FA_GREEN }} disabled={st.balance === 0 && !(item.dispenseMode === 'shared' && st.opened && !st.opened.expired)} onClick={onDispense}>จ่าย</button>}<Link href={`/first-aid/count?mode=receive&item=${item.id}`} className={`${btnSecondary} flex-1`}>รับเข้า</Link><button type="button" className={btnSecondary} onClick={onEdit}><Pencil size={15} />แก้ไข</button></div>}>
       <div className="grid grid-cols-3 gap-2 mb-5">
         <div className="rounded-lg bg-gray-50 p-3"><div className="text-xs text-gray-500">คงเหลือ</div><div className="text-2xl font-semibold" style={{ color: STATUS_COLOR[st.key] }}>{fmtInt(st.balance)}</div></div>
         <div className="rounded-lg bg-gray-50 p-3"><div className="text-xs text-gray-500">{fixed ? 'ต้องมีประจำจุด' : 'ขั้นต่ำ'}</div><div className="text-2xl font-semibold text-gray-900">{fmtInt(st.min)}</div></div>
