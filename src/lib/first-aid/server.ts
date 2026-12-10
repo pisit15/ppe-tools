@@ -14,7 +14,7 @@ type DB = ReturnType<typeof getSupabaseServer>;
 type Row = Record<string, any>;
 // public_token is read only to tell whether the QR can be shown again; mapLocation never copies it out.
 const LOCATION_COLUMNS = 'id,company_id,name,type,area,issue_mode,last_checked,inspection_issue,active,public_token_hash,public_token,require_requester';
-const ITEM_COLUMNS = 'id,company_id,name,generic,category,unit,min,track_expiry,active,description,icon,image_path,image_source,dispense_mode,open_life_days,container_ml,use_ml';
+const ITEM_COLUMNS = 'id,company_id,name,generic,category,unit,min,track_expiry,active,description,icon,image_path,image_source,dispense_mode,open_life_days,container_ml,use_ml,usage_note,warning_note';
 const THRESHOLD_COLUMNS = 'id,item_id,location_id,min,opened_at,opened_lot_code,opened_expiry';
 export const FA_IMAGE_BUCKET = 'first-aid-images';
 const IMAGE_URL_SECONDS = 60 * 60;
@@ -117,7 +117,7 @@ export function guessIcon(row: { name?: string; category?: string; unit?: string
   return 'other';
 }
 function mapItem(row: Row, imageUrl: string | null = null, imageDefault = false): FaItem {
-  return { id: row.id, name: row.name, generic: row.generic || '', description: row.description || '', category: row.category, unit: row.unit, min: row.min, trackExpiry: row.track_expiry, icon: (row.icon as FaIcon) || guessIcon(row), imageUrl, hasImage: !!row.image_path, imageDefault, imageSource: row.image_source || '', dispenseMode: row.dispense_mode === 'shared' || row.dispense_mode === 'fixed' ? row.dispense_mode : 'unit', openLifeDays: row.open_life_days ?? null, containerMl: row.container_ml ?? null, useMl: row.use_ml ?? null };
+  return { id: row.id, name: row.name, generic: row.generic || '', description: row.description || '', category: row.category, unit: row.unit, min: row.min, trackExpiry: row.track_expiry, icon: (row.icon as FaIcon) || guessIcon(row), imageUrl, hasImage: !!row.image_path, imageDefault, imageSource: row.image_source || '', dispenseMode: row.dispense_mode === 'shared' || row.dispense_mode === 'fixed' ? row.dispense_mode : 'unit', openLifeDays: row.open_life_days ?? null, containerMl: row.container_ml ?? null, useMl: row.use_ml ?? null, usageNote: row.usage_note || '', warningNote: row.warning_note || '' };
 }
 /** Shared default pictures live under this prefix of the private bucket; no company id can equal it (ids have no dot). */
 const DEFAULT_IMAGE_PREFIX = 'shared.defaults/';
@@ -289,7 +289,17 @@ async function transactionPayload(db: DB, companyId: string, input: TransactionI
       recipientPerson = input.onBehalf ? await resolvePerson(db, companyId, input.recipientId, input.recipientPerson) : requester;
     }
   }
-  return { kind: input.kind, locationId: input.locationId, destinationId: input.destinationId || null, date: input.date, lines: input.lines, expiry: input.expiry || null, lotCode: input.lotCode || '', requester: requester || null, recipientPerson: recipientPerson || null, onBehalf: !!input.onBehalf, note: input.note || '', mode: publicRequest ? 'self_service' : 'staff' };
+  // A warning written for an item must have been acknowledged on screen. The text kept is the one in the register now,
+  // not what the page sent, so the record shows what the person was told.
+  let acknowledged: { itemId: string; warning: string }[] = [];
+  if (input.kind === 'issue') {
+    const { data: warned, error } = await db.from('fa_items').select('id,name,warning_note').eq('company_id', companyId).in('id', [...new Set(input.lines.map(line => line.itemId))]).neq('warning_note', '');
+    if (error) throw error;
+    const missing = ((warned || []) as Row[]).filter(row => String(row.warning_note || '').trim() && !(input.acknowledged || []).includes(String(row.id)));
+    if (missing.length) throw new FirstAidInputError(`กรุณาอ่านและกดรับทราบคำเตือนของ ${missing.map(row => row.name).join(', ')} ก่อนบันทึก`);
+    acknowledged = ((warned || []) as Row[]).filter(row => String(row.warning_note || '').trim()).map(row => ({ itemId: String(row.id), warning: String(row.warning_note) }));
+  }
+  return { ...(acknowledged.length ? { acknowledged } : {}), kind: input.kind, locationId: input.locationId, destinationId: input.destinationId || null, date: input.date, lines: input.lines, expiry: input.expiry || null, lotCode: input.lotCode || '', requester: requester || null, recipientPerson: recipientPerson || null, onBehalf: !!input.onBehalf, note: input.note || '', mode: publicRequest ? 'self_service' : 'staff' };
 }
 
 async function assertRequesterRule(db: DB, companyId: string, locationId: string, requester: PersonSnapshot | null) {
@@ -455,7 +465,7 @@ export async function manageFirstAid(request: NextRequest) {
     return { ok: true, id: row.id };
   }
   if (action === 'item') {
-    allowedKeys(body, ['action', 'id', 'createId', 'name', 'generic', 'category', 'unit', 'min', 'trackExpiry', 'description', 'icon', 'dispenseMode', 'openLifeDays', 'containerMl', 'useMl', 'points']);
+    allowedKeys(body, ['action', 'id', 'createId', 'name', 'generic', 'category', 'unit', 'min', 'trackExpiry', 'description', 'icon', 'dispenseMode', 'openLifeDays', 'containerMl', 'useMl', 'usageNote', 'warningNote', 'points']);
     // An older page that does not send the mode must not reset it: on update the mode is only written when given.
     const dispenseMode = body.dispenseMode == null ? null : text(body.dispenseMode, 'วิธีจ่าย', 10);
     if (dispenseMode !== null && !['unit', 'shared', 'fixed'].includes(dispenseMode)) throw new FirstAidInputError('วิธีจ่ายไม่ถูกต้อง');
@@ -467,7 +477,9 @@ export async function manageFirstAid(request: NextRequest) {
     if (body.id && body.createId) throw new FirstAidInputError('เลือกแก้ไขหรือสร้างรายการอย่างใดอย่างหนึ่ง');
     const icon = text(body.icon, 'ไอคอน', 20, false);
     if (icon && !FA_ICONS.some(entry => entry.id === icon)) throw new FirstAidInputError('ไอคอนไม่ถูกต้อง');
-    const values = { name: text(body.name, 'ชื่อรายการ'), generic: text(body.generic, 'รายละเอียด', 200, false), category: text(body.category, 'หมวดหมู่', 80), unit: text(body.unit, 'หน่วยนับ', 40), min: integer(body.min ?? 0, 'จำนวนขั้นต่ำ'), track_expiry: bool(body.trackExpiry, true), description: text(body.description, 'คำอธิบายสั้น', 160, false), icon, ...(dispenseMode !== null || !body.id ? { dispense_mode: dispenseMode || 'unit', open_life_days: openLifeDays, container_ml: containerMl, use_ml: useMl } : {}) };
+    const values = { name: text(body.name, 'ชื่อรายการ'), generic: text(body.generic, 'รายละเอียด', 200, false), category: text(body.category, 'หมวดหมู่', 80), unit: text(body.unit, 'หน่วยนับ', 40), min: integer(body.min ?? 0, 'จำนวนขั้นต่ำ'), track_expiry: bool(body.trackExpiry, true), description: text(body.description, 'คำอธิบายสั้น', 160, false), icon,
+      // An older page that does not send the notes must not erase them.
+      ...(body.usageNote !== undefined ? { usage_note: text(body.usageNote, 'วิธีใช้', 300, false) } : {}), ...(body.warningNote !== undefined ? { warning_note: text(body.warningNote, 'คำเตือน', 300, false) } : {}), ...(dispenseMode !== null || !body.id ? { dispense_mode: dispenseMode || 'unit', open_life_days: openLifeDays, container_ml: containerMl, use_ml: useMl } : {}) };
     // Minimums the form shows per point (only for points that already hold the item). Sent when the person set one directly.
     if (body.points != null && (!Array.isArray(body.points) || body.points.length > 50)) throw new FirstAidInputError('ขั้นต่ำรายจุดไม่ถูกต้อง');
     const points = ((body.points as unknown[] | undefined) || []).map(value => { const point = record(value); allowedKeys(point, ['locationId', 'min']); return { locationId: uuid(point.locationId, 'รหัสจุด'), min: integer(point.min, 'จำนวนขั้นต่ำ') }; });

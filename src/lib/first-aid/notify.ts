@@ -171,7 +171,7 @@ export function dispenseMessage(p: { company: string; point: string; date: strin
 // ---------- reading what happened and what is left ----------
 
 function asItem(r: Row): FaItem {
-  return { id: r.id, name: r.name, generic: '', description: '', category: r.category, unit: r.unit, min: r.min, trackExpiry: r.track_expiry, icon: '' as FaItem['icon'], imageUrl: null, hasImage: false, imageDefault: false, imageSource: '', dispenseMode: r.dispense_mode || 'unit', openLifeDays: r.open_life_days ?? null, containerMl: null, useMl: null } as FaItem;
+  return { id: r.id, name: r.name, generic: '', description: '', category: r.category, unit: r.unit, min: r.min, trackExpiry: r.track_expiry, icon: '' as FaItem['icon'], imageUrl: null, hasImage: false, imageDefault: false, imageSource: '', dispenseMode: r.dispense_mode || 'unit', openLifeDays: r.open_life_days ?? null, containerMl: null, useMl: null, usageNote: '', warningNote: '' } as FaItem;
 }
 
 async function pointStock(db: DB, companyId: string, locationId: string, asOf: string): Promise<StockLine[]> {

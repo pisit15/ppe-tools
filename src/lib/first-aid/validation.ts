@@ -56,7 +56,7 @@ export function manualPerson(value: unknown): PersonSnapshot {
 
 export function parseTransaction(value: unknown, today = bangkokDate()): TransactionInput {
   const body = record(value);
-  allowedKeys(body, ['idempotencyKey', 'kind', 'locationId', 'destinationId', 'date', 'lines', 'expiry', 'lotCode', 'requesterId', 'recipientId', 'requesterPerson', 'recipientPerson', 'requester', 'onBehalf', 'note', 'mode']);
+  allowedKeys(body, ['idempotencyKey', 'kind', 'locationId', 'destinationId', 'date', 'lines', 'expiry', 'lotCode', 'requesterId', 'recipientId', 'requesterPerson', 'recipientPerson', 'requester', 'onBehalf', 'note', 'mode', 'acknowledged']);
   if (!['issue', 'receive', 'transfer', 'dispose'].includes(String(body.kind))) throw new FirstAidInputError('กรุณาเลือกประเภทรายการ');
   const date = calendarDate(body.date);
   if (date > today) throw new FirstAidInputError('ไม่อนุญาตให้ทำรายการล่วงหน้า');
@@ -79,6 +79,10 @@ export function parseTransaction(value: unknown, today = bangkokDate()): Transac
   if (input.kind !== 'issue') return input;
   if (body.requesterId != null) input.requesterId = text(body.requesterId, 'รหัสผู้เบิก', 60, false);
   if (body.recipientId != null) input.recipientId = text(body.recipientId, 'รหัสผู้รับจริง', 60, false);
+  if (body.acknowledged != null) {
+    if (!Array.isArray(body.acknowledged) || body.acknowledged.length > 8) throw new FirstAidInputError('การรับทราบคำเตือนไม่ถูกต้อง');
+    input.acknowledged = body.acknowledged.map(value => uuid(value, 'รหัสรายการ'));
+  }
   if (body.requesterPerson != null) input.requesterPerson = record(body.requesterPerson) as PersonSnapshot;
   if (body.requester != null) input.requester = record(body.requester) as PersonSnapshot;
   if (body.recipientPerson != null) input.recipientPerson = record(body.recipientPerson) as PersonSnapshot;

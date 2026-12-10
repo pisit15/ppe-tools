@@ -155,13 +155,39 @@ function QtyPill({ value, onChange, max, suffix = '', narrow = false, editable =
 const REASONS = DISPENSE_REASONS;
 
 /** The "ticket": who is collecting + what + why → one save. */
-export function TicketPanel({ items, cart, avail, onQty, who, setWho, dept, setDept, departments, reason, setReason, requireName, children, onSubmit, busy, err, submitLabel, hint, compact = false, employees, whoId = '', setWhoId }: {
+/**
+ * How an item is used and its warning, as the company wrote them, for the items being dispensed. A warning has to be
+ * ticked as read before saving (the server checks it too). Nothing is shown for items without notes.
+ */
+export function ItemNotes({ items, acked, setAcked }: { items: FaItem[]; acked: string[]; setAcked: (ids: string[]) => void }) {
+  const noted = items.filter((item, index) => (item.usageNote || item.warningNote) && items.findIndex(x => x.id === item.id) === index);
+  if (!noted.length) return null;
+  return (
+    <div className="flex flex-col gap-2">{noted.map(item => (
+      <div key={item.id} className="rounded-xl border px-3 py-2.5 text-sm" style={{ borderColor: item.warningNote ? '#F5C89A' : '#E5E7EB', background: item.warningNote ? '#FEF6EE' : '#F9FAFB' }}>
+        <div className="font-semibold text-gray-900">{item.name}</div>
+        {item.usageNote && <p className="mt-1 whitespace-pre-line text-gray-700"><span className="font-medium">วิธีใช้:</span> {item.usageNote}</p>}
+        {item.warningNote && <>
+          <p className="mt-1 whitespace-pre-line" style={{ color: '#8A4A0F' }}><span className="font-semibold">⚠ คำเตือน:</span> {item.warningNote}</p>
+          <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg bg-white px-2.5 py-2 font-medium text-gray-900 md:min-h-0">
+            <input type="checkbox" className="h-5 w-5 shrink-0" checked={acked.includes(item.id)} onChange={e => setAcked(e.target.checked ? [...acked, item.id] : acked.filter(id => id !== item.id))} />
+            อ่านคำเตือนแล้ว รับทราบ
+          </label>
+        </>}
+      </div>))}</div>
+  );
+}
+/** Items in the cart whose warning has not been ticked. */
+export const unackedWarnings = (items: FaItem[], acked: string[]) => items.filter(item => item.warningNote && !acked.includes(item.id));
+
+export function TicketPanel({ items, cart, avail, onQty, who, setWho, dept, setDept, departments, reason, setReason, requireName, children, onSubmit, busy, err, submitLabel, hint, compact = false, employees, whoId = '', setWhoId, acked, setAcked }: {
   items: FaItem[]; cart: Cart; avail: (item: FaItem) => number; onQty: (key: string, qty: number) => void;
   who: string; setWho: (v: string) => void; dept: string; setDept: (v: string) => void; departments: string[]; reason: string; setReason: (v: string) => void;
   requireName: boolean; children?: ReactNode; onSubmit: () => void; busy: boolean; err: string; submitLabel: string; hint?: ReactNode;
   /** Phone (QR page): quantities change by tapping only; on desktop the number can also be typed. */ compact?: boolean;
   /** Staff screens only: the company's employee register, offered while typing a name or code. Never passed on the open QR page. */ employees?: FirstAidEmployee[];
   /** The employee picked from the register ('' = typed by hand). */ whoId?: string; setWhoId?: (id: string) => void;
+  /** Items whose warning was ticked as read. */ acked: string[]; setAcked: (ids: string[]) => void;
 }) {
   const [deptOther, setDeptOther] = useState(false);
   const [sugOpen, setSugOpen] = useState(false); const [sugCursor, setSugCursor] = useState(0);
@@ -213,9 +239,11 @@ export function TicketPanel({ items, cart, avail, onQty, who, setWho, dept, setD
         <div className="text-sm font-medium text-gray-800 mb-1">อาการ / เหตุผล <span className="font-normal text-gray-500">(ไม่บังคับ)</span></div>
         <div className="flex flex-wrap gap-1.5">{REASONS.map(r => <button key={r} type="button" onClick={() => setReason(reason === r ? '' : r)} className={pill(reason === r)} style={reason === r ? { background: FA_GREEN } : undefined}>{r}</button>)}</div>
       </div>
+      <ItemNotes items={lines.map(l => l.item)} acked={acked} setAcked={setAcked} />
       {children}
       {err && <p className="text-sm" style={{ color: VIZ.accent }}>{err}</p>}
-      <button type="button" disabled={busy || lines.length === 0} onClick={onSubmit} className="h-12 w-full rounded-xl text-white text-base font-semibold disabled:opacity-50" style={{ background: FA_GREEN }}>{busy ? 'กำลังบันทึก…' : `${submitLabel} (${lines.length} รายการ${summary ? ` · ${summary}` : ''})`}</button>
+      {unackedWarnings(lines.map(l => l.item), acked).length > 0 && <p className="text-sm font-medium" style={{ color: '#8A4A0F' }}>กรุณาอ่านคำเตือนและติ๊ก “รับทราบ” ก่อนบันทึก</p>}
+      <button type="button" disabled={busy || lines.length === 0 || unackedWarnings(lines.map(l => l.item), acked).length > 0} onClick={onSubmit} className="h-12 w-full rounded-xl text-white text-base font-semibold disabled:opacity-50" style={{ background: FA_GREEN }}>{busy ? 'กำลังบันทึก…' : `${submitLabel} (${lines.length} รายการ${summary ? ` · ${summary}` : ''})`}</button>
       {hint && <div className="text-xs leading-relaxed text-gray-600">{hint}</div>}
     </div>
   );

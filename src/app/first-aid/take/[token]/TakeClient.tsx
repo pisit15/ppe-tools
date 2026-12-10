@@ -31,6 +31,7 @@ export default function TakeClient({ token }: { token: string }) {
   // Items the cabinet has ever held; the rest of its list stays off the screen until it is stocked.
   const everHere = useMemo(() => { const ids = new Set<string>(); for (const l of state?.lots || []) ids.add(l.itemId); for (const t of state?.thresholds || []) if (t.openedAt) ids.add(t.itemId); return ids; }, [state]);
   const stocked = useCallback((i: FaItem) => everHere.has(i.id), [everHere]);
+  const [acked, setAcked] = useState<string[]>([]);
   const setQty = (id: string, qty: number) => { setErr(''); setCart(c => { const n = { ...c }; if (qty <= 0) delete n[id]; else n[id] = qty; return n; }); };
   const picked = cartLines(items, cart);
   const totalQty = picked.filter(l => l.usage !== 'use').reduce((s, l) => s + l.qty, 0);
@@ -42,12 +43,12 @@ export default function TakeClient({ token }: { token: string }) {
     setBusy(true); setErr('');
     const noteParts = [reason, issue ? `แจ้ง จป.: ของในตู้มีปัญหา${issueText.trim() ? ` — ${issueText.trim()}` : ''}` : ''].filter(Boolean);
     try {
-      await postJson(`/api/first-aid/public/${token}`, { idempotencyKey: idem, kind: 'issue', locationId: location.id, date: bangkokToday(), lines: toTransactionLines(picked), note: noteParts.join(' · ').slice(0, 500), requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } });
+      await postJson(`/api/first-aid/public/${token}`, { idempotencyKey: idem, kind: 'issue', locationId: location.id, date: bangkokToday(), lines: toTransactionLines(picked), acknowledged: acked.filter(id => picked.some(l => l.item.id === id)), note: noteParts.join(' · ').slice(0, 500), requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } });
       window.localStorage.setItem(WHO_KEY, JSON.stringify({ who: who.trim(), dept: dept.trim() })); rememberQty(cart);
       if (issue) postJson(`/api/first-aid/public/${token}`, { type: 'issue-report', createId: crypto.randomUUID(), kind: 'other', detail: (issueText.trim() || 'ของในตู้มีปัญหา (แจ้งพร้อมการหยิบ)').slice(0, 500), reporterName: who.trim(), reporterDepartment: dept.trim() }).catch(() => undefined);
       const low = picked.filter(l => { if (l.usage === 'use') return false; const min = state.thresholds.find(t => t.itemId === l.item.id)?.min ?? l.item.min; return avail(l.item) - l.qty < min; }).map(l => l.item.name);
       setReceipt({ lines: picked.map(l => ({ name: l.item.name, label: lineQtyLabel(l) })), low, at: new Date().toISOString() });
-      setStep('done'); setCart({}); setReason(''); setIssue(false); setIssueText(''); setIdem(crypto.randomUUID());
+      setStep('done'); setCart({}); setAcked([]); setReason(''); setIssue(false); setIssueText(''); setIdem(crypto.randomUUID());
       getJson<FaPublicState>(`/api/first-aid/public/${token}`).then(setState).catch(() => undefined);
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
@@ -113,7 +114,7 @@ export default function TakeClient({ token }: { token: string }) {
     <Shell>
       <header className="shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3"><button type="button" aria-label="ย้อนกลับ" onClick={() => setStep('pick')} className="h-11 w-11 rounded-xl border border-gray-300 text-xl">‹</button><div><div className="font-semibold text-gray-900">ยืนยันการหยิบ</div><div className="text-xs text-gray-500">{location.name}</div></div></header>
       <div key="confirm" className="flex-1 min-h-0 overflow-y-auto p-4">
-        <TicketPanel items={items} cart={cart} avail={avail} onQty={setQty} who={who} setWho={setWho} dept={dept} setDept={setDept} departments={state.departments || []} reason={reason} setReason={setReason} requireName={location.requireRequester} onSubmit={() => void submit()} busy={busy} err={err} submitLabel="บันทึกการหยิบ" hint={<>ระบบบันทึกชื่อ แผนก อาการ และของที่หยิบ เพื่อดูแลการปฐมพยาบาลและเติมของในตู้ ผู้ดูแลจุดปฐมพยาบาลของบริษัทเป็นผู้เห็นข้อมูลนี้ · ชื่อและแผนกจะจำไว้ในเครื่องนี้สำหรับครั้งต่อไป</>} compact>
+        <TicketPanel acked={acked} setAcked={setAcked} items={items} cart={cart} avail={avail} onQty={setQty} who={who} setWho={setWho} dept={dept} setDept={setDept} departments={state.departments || []} reason={reason} setReason={setReason} requireName={location.requireRequester} onSubmit={() => void submit()} busy={busy} err={err} submitLabel="บันทึกการหยิบ" hint={<>ระบบบันทึกชื่อ แผนก อาการ และของที่หยิบ เพื่อดูแลการปฐมพยาบาลและเติมของในตู้ ผู้ดูแลจุดปฐมพยาบาลของบริษัทเป็นผู้เห็นข้อมูลนี้ · ชื่อและแผนกจะจำไว้ในเครื่องนี้สำหรับครั้งต่อไป</>} compact>
           <label className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={issue} onChange={e => setIssue(e.target.checked)} />ของในตู้มีปัญหา (หมด / หมดอายุ / ชำรุด) — แจ้ง จป.</label>
           {issue && <input value={issueText} onChange={e => setIssueText(e.target.value)} className="w-full rounded-xl border border-gray-300 px-3 py-3 text-base text-gray-900" placeholder="เช่น ผ้าก๊อซหมด / เบตาดีนหมดอายุ" aria-label="รายละเอียดปัญหา" />}
         </TicketPanel>

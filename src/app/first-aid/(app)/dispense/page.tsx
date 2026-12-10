@@ -39,6 +39,7 @@ export default function DispensePage() {
   // Items this point has ever held (any lot, even one used up, or a shared container opened here).
   const everHere = useMemo(() => { const ids = new Set<string>(); for (const l of state?.lots || []) if (l.locationId === locationId) ids.add(l.itemId); for (const t of state?.thresholds || []) if (t.locationId === locationId && t.openedAt) ids.add(t.itemId); return ids; }, [state, locationId]);
   const stocked = useCallback((i: FaItem) => everHere.has(i.id), [everHere]);
+  const [acked, setAcked] = useState<string[]>([]);
   const setQty = (id: string, qty: number) => { setErr(''); setCart(c => { const n = { ...c }; if (qty <= 0) delete n[id]; else n[id] = qty; return n; }); };
 
   async function save() {
@@ -51,10 +52,10 @@ export default function DispensePage() {
     setBusy(true); setErr('');
     const noteText = [reason, note.trim()].filter(Boolean).join(' · ').slice(0, 500);
     try {
-      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, note: noteText, ...(whoId ? { requesterId: whoId } : who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
+      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, note: noteText, acknowledged: acked.filter(id => picked.some(l => l.item.id === id)), ...(whoId ? { requesterId: whoId } : who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
       rememberQty(cart); window.localStorage.setItem(DEPT_KEY, dept.trim());
       setToast({ type: 'success', msg: `บันทึกการจ่าย ${lines.length} รายการ${who.trim() ? ` · ${who.trim()}` : ''} แล้ว` });
-      setCart({}); setWho(''); setWhoId(''); setReason(''); setNote(''); setDate(bangkokToday());
+      setCart({}); setAcked([]); setWho(''); setWhoId(''); setReason(''); setNote(''); setDate(bangkokToday());
       await Promise.all([refresh(), loadLog()]);
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
@@ -84,7 +85,7 @@ export default function DispensePage() {
         </section>
         <aside className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 lg:sticky lg:top-20">
           <h2 className="font-semibold text-gray-900 mb-3">ใบจ่ายยา</h2>
-          <TicketPanel items={state.items} cart={cart} avail={avail} onQty={setQty} who={who} setWho={setWho} dept={dept} setDept={setDept} departments={state.departments} reason={reason} setReason={setReason} requireName={loc.requireRequester} employees={state.employees} whoId={whoId} setWhoId={setWhoId} onSubmit={() => void save()} busy={busy} err={err} submitLabel="บันทึกการจ่าย" hint={<>ผู้บันทึก {state.session.name} · เวลาเก็บอัตโนมัติ · จ่ายจากล็อตที่หมดอายุก่อน · ยาแบ่งใช้ (ล้างตา ยานวด) กด “ใช้ 1 ครั้ง” ไม่ตัดสต๊อก</>}>
+          <TicketPanel acked={acked} setAcked={setAcked} items={state.items} cart={cart} avail={avail} onQty={setQty} who={who} setWho={setWho} dept={dept} setDept={setDept} departments={state.departments} reason={reason} setReason={setReason} requireName={loc.requireRequester} employees={state.employees} whoId={whoId} setWhoId={setWhoId} onSubmit={() => void save()} busy={busy} err={err} submitLabel="บันทึกการจ่าย" hint={<>ผู้บันทึก {state.session.name} · เวลาเก็บอัตโนมัติ · จ่ายจากล็อตที่หมดอายุก่อน · ยาแบ่งใช้ (ล้างตา ยานวด) กด “ใช้ 1 ครั้ง” ไม่ตัดสต๊อก</>}>
             <input value={note} onChange={e => setNote(e.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900" placeholder="หมายเหตุเพิ่มเติม (ไม่บังคับ)" aria-label="หมายเหตุ" onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} />
           </TicketPanel>
         </aside>

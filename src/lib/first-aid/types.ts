@@ -7,6 +7,7 @@ export type TransactionLine = { itemId: string; quantity: number; lotId?: string
 export type TransactionInput = {
   idempotencyKey: string; kind: TransactionKind; locationId: string; destinationId?: string;
   date: string; lines: TransactionLine[]; expiry?: string | null; lotCode?: string;
+  /** Items whose warning the person acknowledged on screen (dispense only). */ acknowledged?: string[];
   requesterId?: string; recipientId?: string; requesterPerson?: PersonSnapshot; recipientPerson?: PersonSnapshot;
   requester?: PersonSnapshot; onBehalf?: boolean; note?: string;
 };
@@ -37,7 +38,7 @@ export const FA_ICONS: { id: Exclude<FaIcon, ''>; label: string }[] = [
 export type FaLocation = { id: string; name: string; type: string; area: string; issueMode: FirstAidMode; lastChecked: string | null; inspectionIssue: boolean; hasPublicLink: boolean; /** The current QR link is kept, so it can be shown and printed again without creating a new one. */ qrViewable: boolean; requireRequester: boolean; icon: string; isRegister: boolean };
 /** unit = handed out whole · shared = one opened container used many times · fixed = equipment kept at the point, never dispensed. */
 export type DispenseMode = 'unit' | 'shared' | 'fixed';
-export type FaItem = { id: string; name: string; generic: string; description: string; category: string; unit: string; min: number; trackExpiry: boolean; icon: FaIcon; imageUrl: string | null; /** The company's own picture. */ hasImage: boolean; /** No own picture: the one shown is the shared default set by an admin. */ imageDefault: boolean; imageSource: string; dispenseMode: DispenseMode; openLifeDays: number | null; /** Shared bottles: size and a rough amount per use, both ml, for the "≈ left in the open bottle" estimate. Display only. */ containerMl: number | null; useMl: number | null };
+export type FaItem = { id: string; name: string; generic: string; description: string; category: string; unit: string; min: number; trackExpiry: boolean; icon: FaIcon; imageUrl: string | null; /** The company's own picture. */ hasImage: boolean; /** No own picture: the one shown is the shared default set by an admin. */ imageDefault: boolean; imageSource: string; dispenseMode: DispenseMode; openLifeDays: number | null; /** Shared bottles: size and a rough amount per use, both ml, for the "≈ left in the open bottle" estimate. Display only. */ containerMl: number | null; useMl: number | null; /** Written by the company: how it is taken, and a warning that must be acknowledged before a dispense. */ usageNote: string; warningNote: string };
 /** A shared default picture (admin-managed, all companies): shown on every item whose name matches a keyword and that has no picture of its own. */
 export type FaDefaultImage = { id: string; title: string; keywords: string[]; imageUrl: string | null; source: string };
 export type FaLot = { id: string; itemId: string; locationId: string; code: string; expiry: string | null; quantity: number };

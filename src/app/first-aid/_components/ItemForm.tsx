@@ -92,7 +92,7 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
   // Standard choices first (a company with no items yet still gets a list), then whatever this company already uses.
   const categories = useMemo(() => [...new Set([...BASE_CATEGORIES, ...(state?.items || []).map(i => i.category).sort((a, b) => a.localeCompare(b, 'th'))])], [state]);
   const units = useMemo(() => [...new Set([...BASE_UNITS, ...(state?.items || []).map(i => i.unit).sort((a, b) => a.localeCompare(b, 'th'))])], [state]);
-  const [form, setForm] = useState({ name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '' as FaIcon, dispenseMode: 'unit' as DispenseMode, openLifeDays: '', containerMl: '', useMl: '' });
+  const [form, setForm] = useState({ name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '' as FaIcon, dispenseMode: 'unit' as DispenseMode, openLifeDays: '', containerMl: '', useMl: '', usageNote: '', warningNote: '' });
   const [saving, setSaving] = useState(false); const [err, setErr] = useState('');
   const [draft, setDraft] = useState<FaItem | null>(item);
   // The minimum every screen reads is the one of each point; the item's own number is the standard a point starts from.
@@ -110,7 +110,7 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
   useEffect(() => {
     if (!open) return;
     setDraft(item); setErr(''); setPointEdits({}); if (!item) setCreateId(crypto.randomUUID());
-    setForm(item ? { name: item.name, generic: item.generic, description: item.description, category: item.category, unit: item.unit, min: soloMin ?? item.min, trackExpiry: item.trackExpiry, icon: item.icon, dispenseMode: item.dispenseMode, openLifeDays: item.openLifeDays ? String(item.openLifeDays) : '', containerMl: item.containerMl ? String(item.containerMl) : '', useMl: item.useMl ? String(item.useMl) : '' } : { name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '', dispenseMode: 'unit', openLifeDays: '', containerMl: '', useMl: '' });
+    setForm(item ? { name: item.name, generic: item.generic, description: item.description, category: item.category, unit: item.unit, min: soloMin ?? item.min, trackExpiry: item.trackExpiry, icon: item.icon, dispenseMode: item.dispenseMode, openLifeDays: item.openLifeDays ? String(item.openLifeDays) : '', containerMl: item.containerMl ? String(item.containerMl) : '', useMl: item.useMl ? String(item.useMl) : '', usageNote: item.usageNote || '', warningNote: item.warningNote || '' } : { name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '', dispenseMode: 'unit', openLifeDays: '', containerMl: '', useMl: '', usageNote: '', warningNote: '' });
   }, [open, item, soloMin]);
   // What a point's box shows: the number typed for it here, or what saving will leave there — a point still on the
   // item's old standard follows the new one (the same rule the server applies), any other point keeps its own.
@@ -119,7 +119,7 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
     if (!form.name.trim()) { setErr('กรุณาระบุชื่อยา'); return; }
     setSaving(true); setErr('');
     try {
-      const r = await manage<{ ok: true; id: string }>(company, { action: 'item', ...(item ? { id: item.id } : { createId }), name: form.name.trim(), generic: form.generic.trim(), description: form.description.trim(), category: form.category.trim() || 'ยา', unit: form.unit.trim() || 'ชิ้น', min: Number(form.min) || 0, trackExpiry: form.trackExpiry, icon: form.icon, dispenseMode: form.dispenseMode, openLifeDays: form.dispenseMode === 'shared' && form.openLifeDays ? Number(form.openLifeDays) : null,
+      const r = await manage<{ ok: true; id: string }>(company, { action: 'item', ...(item ? { id: item.id } : { createId }), name: form.name.trim(), generic: form.generic.trim(), description: form.description.trim(), usageNote: form.dispenseMode === 'fixed' ? '' : form.usageNote.trim(), warningNote: form.dispenseMode === 'fixed' ? '' : form.warningNote.trim(), category: form.category.trim() || 'ยา', unit: form.unit.trim() || 'ชิ้น', min: Number(form.min) || 0, trackExpiry: form.trackExpiry, icon: form.icon, dispenseMode: form.dispenseMode, openLifeDays: form.dispenseMode === 'shared' && form.openLifeDays ? Number(form.openLifeDays) : null,
         containerMl: form.dispenseMode === 'shared' && (form.containerMl || sizeFromName) ? Number(form.containerMl || sizeFromName) : null, useMl: form.dispenseMode === 'shared' && form.useMl ? Number(form.useMl) : null,
         ...(item && solo ? { points: [{ locationId: solo.locationId, min: Number(form.min) || 0 }] } : item && Object.keys(pointEdits).length ? { points: Object.entries(pointEdits).map(([locationId, min]) => ({ locationId, min })) } : {}) });
       await refresh(); onSaved(r.id);
@@ -134,6 +134,11 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
           <div><label className={labelClass} htmlFor="if-name">ชื่อยา / เวชภัณฑ์ *</label><input id="if-name" className={inputClass} value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} autoFocus /></div>
           <div><label className={labelClass} htmlFor="if-desc">คำอธิบายสั้น <span className="text-gray-500 font-normal">(แสดงใต้ชื่อ เช่น แก้ปวด ลดไข้)</span></label><input id="if-desc" className={inputClass} maxLength={160} value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} /></div>
           <div><label className={labelClass} htmlFor="if-gen">ชื่อสามัญ / รายละเอียด</label><input id="if-gen" className={inputClass} maxLength={200} value={form.generic} onChange={e => setForm(f => ({ ...f, generic: e.target.value }))} /></div>
+          {form.dispenseMode !== 'fixed' && <>
+            <div><label className={labelClass} htmlFor="if-usage">วิธีใช้ <span className="font-normal text-gray-500">(แสดงตอนเบิก · ไม่บังคับ)</span></label><textarea id="if-usage" rows={2} maxLength={300} className={inputClass} value={form.usageNote} onChange={e => setForm(f => ({ ...f, usageNote: e.target.value }))} placeholder="เช่น ครั้งละ 1–2 เม็ด ทุก 4–6 ชั่วโมง หลังอาหาร" /></div>
+            <div><label className={labelClass} htmlFor="if-warn">คำเตือน <span className="font-normal text-gray-500">(ผู้เบิกต้องกดรับทราบก่อนบันทึก · ไม่บังคับ)</span></label><textarea id="if-warn" rows={2} maxLength={300} className={inputClass} value={form.warningNote} onChange={e => setForm(f => ({ ...f, warningNote: e.target.value }))} placeholder="เช่น อาจทำให้ง่วง ห้ามขับรถหรือทำงานกับเครื่องจักร" />
+              <p className="mt-1 text-xs text-gray-500">ข้อความเรื่องขนาดยาและข้อห้ามควรให้พยาบาลหรือแพทย์ของบริษัทตรวจก่อนใช้จริง</p></div>
+          </>}
           <div className="grid grid-cols-3 gap-2">
             <div><label className={labelClass} htmlFor="if-cat">หมวด</label><ComboInput id="if-cat" value={form.category} onChange={category => setForm(f => ({ ...f, category }))} options={categories} /></div>
             <div><label className={labelClass} htmlFor="if-unit">หน่วย</label><ComboInput id="if-unit" value={form.unit} disabled={locked} onChange={unit => setForm(f => ({ ...f, unit }))} options={units} /></div>

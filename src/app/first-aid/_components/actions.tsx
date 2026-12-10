@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { WRITE_OFF_REASONS, type FaEvent, type FaItem, type FaLot, type TransactionLine } from '@/lib/first-aid/types';
 import { ConfirmButton, FA_GREEN, ItemImage, itemSub, Modal, Stepper, VIZ, balance, bangkokToday, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, manage, openedContainers, personLabel, physicalQty, postTransaction, thaiDate, useFa } from './fa';
 import { ThaiDateInput } from './ThaiDateInput';
+import { ItemNotes } from './PickBoard';
 
 const REASONS = ['ปวดหัว / ไข้', 'ปวดท้อง / ท้องเสีย', 'คลื่นไส้', 'แพ้ / คัน', 'ปวดเมื่อย', 'บาดแผล', 'อื่น ๆ'];
 const WHO_KEY = 'fa.lastWho';
@@ -18,9 +19,10 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
   // Shared bottles (Betadine scrub 500 ml…): a dispense is normally a use from the opened bottle, which leaves stock alone.
   // 'open' takes a new bottle out of stock and records the first use; 'stock' hands over whole sealed bottles.
   const [mode, setMode] = useState<'' | 'use' | 'open' | 'stock'>('');
+  const [acked, setAcked] = useState<string[]>([]);
   useEffect(() => {
     if (!item) return;
-    setQty(1); setNote(''); setErr(''); setMode('');
+    setQty(1); setNote(''); setErr(''); setMode(''); setAcked([]);
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(WHO_KEY) : null;
     if (saved) { try { const v = JSON.parse(saved) as { who: string; dept: string }; setWho(v.who || ''); setDept(v.dept || ''); } catch { /* ignore */ } }
     const preferred = defaultLocation || (scope !== 'all' ? scope : '');
@@ -49,17 +51,18 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
     if (!item) return;
     if (takes > avail) { setErr(`คงเหลือที่จุดนี้ ${fmtInt(avail)} ${item.unit}`); return; }
     if (how === 'use' && !inUse) { setErr('ยังไม่มีขวดที่เปิดอยู่ — เลือก “เปิดขวดใหม่”'); return; }
+    if (item.warningNote && !acked.includes(item.id)) { setErr('กรุณาอ่านคำเตือนและติ๊ก “รับทราบ” ก่อนบันทึก'); return; }
     if (locations.find(l => l.id === locationId)?.requireRequester && !who.trim()) { setErr('จุดนี้ต้องระบุชื่อผู้เบิกยา'); return; }
     setBusy(true); setErr('');
     try {
-      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, note: note.trim(), ...(who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
+      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, acknowledged: acked, note: note.trim(), ...(who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
       window.localStorage.setItem(WHO_KEY, JSON.stringify({ who: '', dept: dept.trim() }));
       await refresh(); onDone(`${item.name}: ${summary} แล้ว`); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
   const after = avail - takes; const min = state.thresholds.find(t => t.itemId === item.id && t.locationId === locationId)?.min ?? item.min;
   return (
-    <Modal open={!!item} onClose={onClose} title="จ่ายยา" size="sm" footer={<div className="flex gap-2"><button type="button" className={btnSecondary} onClick={onClose}>ยกเลิก</button><button type="button" className={`${btnPrimary} flex-1`} style={{ background: FA_GREEN }} disabled={busy || blocked} onClick={() => void save()}>{busy ? 'กำลังบันทึก…' : `บันทึก · ${summary}`}</button></div>}>
+    <Modal open={!!item} onClose={onClose} title="จ่ายยา" size="sm" footer={<div className="flex gap-2"><button type="button" className={btnSecondary} onClick={onClose}>ยกเลิก</button><button type="button" className={`${btnPrimary} flex-1`} style={{ background: FA_GREEN }} disabled={busy || blocked || (!!item.warningNote && !acked.includes(item.id))} onClick={() => void save()}>{busy ? 'กำลังบันทึก…' : `บันทึก · ${summary}`}</button></div>}>
       <div className="flex items-center gap-3 mb-4"><ItemImage item={item} size={56} rounded={12} /><div className="min-w-0"><div className="font-semibold text-lg text-gray-900 leading-tight">{item.name}</div><div className="text-sm text-gray-500">{itemSub(item)}</div></div></div>
       {locations.length > 1 && (
         <div className="mb-3"><label className={labelClass} htmlFor="dm-loc">จ่ายจากจุด</label>
@@ -84,6 +87,7 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
       <div className="flex flex-wrap gap-1.5 mb-3">{REASONS.map(r => <button key={r} type="button" onClick={() => setNote(n => (n === r ? '' : r))} className={`rounded-full border px-3 py-1 text-sm ${note === r ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={note === r ? { background: FA_GREEN } : undefined}>{r}</button>)}</div>
       <input className={inputClass} value={note} onChange={e => setNote(e.target.value)} placeholder="อาการ / หมายเหตุ (ไม่บังคับ)" aria-label="หมายเหตุ" />
       <p className="mt-3 text-xs" style={{ color: after < min ? VIZ.secondary : VIZ.lightText }}>{how === 'use' ? (inUse ? `สต็อกยังเหลือ ${fmtInt(avail)} ${item.unit} (ไม่รวมขวดที่เปิดอยู่)` : 'ยังไม่มีขวดที่เปิดอยู่ที่จุดนี้') : avail === 0 ? 'จุดนี้ไม่มีของพร้อมจ่าย' : `หลังบันทึกเหลือ ${fmtInt(after)} ${item.unit}${after < min ? ` · ต่ำกว่าขั้นต่ำ ${fmtInt(min)}` : ''}`}</p>
+      <div className="mt-3"><ItemNotes items={[item]} acked={acked} setAcked={setAcked} /></div>
       {err && <p className="mt-2 text-sm" style={{ color: VIZ.accent }}>{err}</p>}
     </Modal>
   );

@@ -423,6 +423,28 @@ test('shared bottles: uses since the last opening give an estimate of what is le
   assert.deepEqual([db.tables.fa_items[0].container_ml, db.tables.fa_items[0].use_ml], [null, null]);
 });
 
+test('item warnings: a dispense of a warned item needs the acknowledgement, and the stored text comes from the register, not from the page', async () => {
+  db.tables.fa_items[0].warning_note = 'อาจทำให้ง่วง';
+  await assert.rejects(server.postFirstAidTransaction(request('transactions', tx())), /กดรับทราบคำเตือนของ Gauze/);
+  await assert.rejects(server.postFirstAidTransaction(request('transactions', tx({ acknowledged: [randomUUID()] }))), /กดรับทราบคำเตือน/);
+  await assert.rejects(server.postFirstAidTransaction(request('transactions', tx({ acknowledged: 'yes' }))), error => error.status === 400);
+  assert.equal(db.rpcCalls.filter(row => row.name === 'fa_post_transaction').length, 0);
+  await server.postFirstAidTransaction(request('transactions', tx({ acknowledged: [ids.item] })));
+  const payload = db.rpcCalls.filter(row => row.name === 'fa_post_transaction').pop().args.p_payload;
+  assert.deepEqual(payload.acknowledged, [{ itemId: ids.item, warning: 'อาจทำให้ง่วง' }]);
+  // no warning: nothing to acknowledge and nothing stored
+  db.tables.fa_items[0].warning_note = '';
+  await server.postFirstAidTransaction(request('transactions', tx()));
+  assert.equal('acknowledged' in db.rpcCalls.filter(row => row.name === 'fa_post_transaction').pop().args.p_payload, false);
+  // the form fields: kept up to 300 characters, left alone when an older page does not send them
+  const item = extra => ({ action: 'item', id: ids.item, name: 'Gauze', category: 'เวชภัณฑ์', unit: 'ซอง', min: 0, trackExpiry: true, ...extra });
+  await server.manageFirstAid(request('manage', item({ usageNote: ' ครั้งละ 1 แผ่น ', warningNote: 'ห้ามใช้กับแผลไฟไหม้' })));
+  assert.deepEqual([db.tables.fa_items[0].usage_note, db.tables.fa_items[0].warning_note], ['ครั้งละ 1 แผ่น', 'ห้ามใช้กับแผลไฟไหม้']);
+  await server.manageFirstAid(request('manage', item({})));
+  assert.equal(db.tables.fa_items[0].warning_note, 'ห้ามใช้กับแผลไฟไหม้');
+  await assert.rejects(server.manageFirstAid(request('manage', item({ warningNote: 'x'.repeat(301) }))), error => error.status === 400);
+});
+
 test('a unit cannot change after any lot or movement exists, including zero stock', async () => {
   db.tables.fa_lots[0].quantity = 0;
   const body = { action: 'item', id: ids.item, name: 'Gauze', category: 'เวชภัณฑ์', unit: 'กล่อง', min: 1, trackExpiry: true };
