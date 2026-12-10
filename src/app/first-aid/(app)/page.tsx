@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Pencil, Plus, Search } from 'lucide-react';
 import type { FaEvent, FaItem, FaLot } from '@/lib/first-aid/types';
-import { Bar, Chip, ConfirmButton, Drawer, ItemImage, itemSub, KIND_LABEL, STATUS_COLOR, Spinner, Stat, StatusBadge, ToastView, VIZ, FA_GREEN, balance, btnPrimary, btnSecondary, daysUntil, expiredLots, expiryDays, fmtInt, itemStatus, loadHistory, manage, openedContainers, pendingLots, personLabel, physicalQty, relativeDays, shiftPeriod, statusLabel, thaiDate, type ItemStatus, type ItemStatusKey, useFa, useToast, usableLots, currentPeriod, thaiPeriod, addDays, errMsg, minFor } from '../_components/fa';
+import { Bar, Chip, ConfirmButton, Drawer, ItemImage, itemSub, KIND_LABEL, STATUS_COLOR, Spinner, Stat, StatusBadge, ToastView, VIZ, FA_GREEN, balance, btnPrimary, btnSecondary, daysUntil, expiredLots, expiryDays, fmtInt, itemStatus, loadHistory, manage, openedContainers, openedUseLabel, pendingLots, personLabel, physicalQty, relativeDays, shiftPeriod, statusLabel, thaiDate, type ItemStatus, type ItemStatusKey, useFa, useToast, usableLots, currentPeriod, thaiPeriod, addDays, errMsg, minFor } from '../_components/fa';
 import { DispenseModal, LotExpiryModal, WriteOffModal } from '../_components/actions';
 import { ItemFormModal } from '../_components/ItemForm';
 import { SetupChecklist, TodoBox } from '../_components/HomePanels';
@@ -94,7 +94,7 @@ export default function ItemsPage() {
     if (item.dispenseMode !== 'shared' || !st.opened) return null;
     const open = openedContainers(state, item.id, scope); const live = open.filter(o => !o.expired);
     const soonest = live[0] || open[0];
-    return <span className="block text-xs leading-snug" style={{ color: live.length ? FA_GREEN : VIZ.accent }}>{live.length ? `+ เปิดใช้อยู่ ${fmtInt(live.length)} ${item.unit}` : `ขวดที่เปิดเกินกำหนด ${fmtInt(open.length)} ${item.unit} — ทิ้ง`}{soonest?.until && live.length ? <span className="text-gray-500"> · ถึง {thaiDate(soonest.until, { short: true })}</span> : null}</span>;
+    return <span className="block text-xs leading-snug" style={{ color: live.length ? FA_GREEN : VIZ.accent }}>{live.length ? `+ เปิดใช้อยู่ ${fmtInt(live.length)} ${item.unit}` : `ขวดที่เปิดเกินกำหนด ${fmtInt(open.length)} ${item.unit} — ทิ้ง`}{live.length === 1 && openedUseLabel(live[0]) ? <span style={{ color: live[0].nearlyEmpty ? VIZ.secondary : undefined }}> ({openedUseLabel(live[0]).replace(/^ใช้ไป /, '')}{live[0].nearlyEmpty ? ' ใกล้หมด' : ''})</span> : null}{soonest?.until && live.length ? <span className="text-gray-500"> · ถึง {thaiDate(soonest.until, { short: true })}</span> : null}</span>;
   };
   const action = (item: FaItem, st: ItemStatus, cls: string) =>
     st.key === 'pending' ? <button type="button" className={cls} onClick={() => { const lot = pendingLots(state, item.id, scope)[0]; if (lot) setLotEdit({ lot, item }); }}>ระบุวันที่</button>
