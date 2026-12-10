@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { WRITE_OFF_REASONS, type FaEvent, type FaItem, type FaLot, type TransactionLine } from '@/lib/first-aid/types';
-import { FA_GREEN, ItemImage, itemSub, Modal, Stepper, VIZ, balance, bangkokToday, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, manage, openedContainers, personLabel, physicalQty, postTransaction, thaiDate, useFa } from './fa';
+import { ConfirmButton, FA_GREEN, ItemImage, itemSub, Modal, Stepper, VIZ, balance, bangkokToday, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, manage, openedContainers, personLabel, physicalQty, postTransaction, thaiDate, useFa } from './fa';
 import { ThaiDateInput } from './ThaiDateInput';
 
 const REASONS = ['ปวดหัว / ไข้', 'ปวดท้อง / ท้องเสีย', 'คลื่นไส้', 'แพ้ / คัน', 'ปวดเมื่อย', 'บาดแผล', 'อื่น ๆ'];
@@ -38,6 +38,12 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
     : how === 'open' ? [{ itemId: item.id, quantity: 1, usage: 'open' }, { itemId: item.id, quantity: qty, usage: 'use' }]
     : [{ itemId: item.id, quantity: qty }];
   const blocked = how === 'use' ? !inUse : avail < takes || avail === 0;
+  async function finishBottle() {
+    if (!item) return;
+    setBusy(true); setErr('');
+    try { await manage(company, { action: 'close-opened', itemId: item.id, locationId }); await refresh(); setMode(''); onDone(`บันทึกว่า${item.name} ขวดที่เปิดหมดแล้ว${avail > 0 ? ' · เลือก “เปิดขวดใหม่” เมื่อใช้ครั้งต่อไป' : ' · ไม่มีขวดสำรอง ต้องรับเข้าก่อน'}`); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
   const summary = how === 'use' ? `ใช้ ${fmtInt(qty)} ครั้ง` : how === 'open' ? `เปิดขวดใหม่ · ใช้ ${fmtInt(qty)} ครั้ง` : `จ่าย ${fmtInt(qty)} ${item.unit}`;
   async function save() {
     if (!item) return;
@@ -63,6 +69,7 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
         <div className="mb-3" role="radiogroup" aria-label="วิธีใช้">
           <div className="grid grid-cols-3 gap-1.5">{([['use', 'ใช้จากขวดที่เปิด', !inUse], ['open', 'เปิดขวดใหม่', avail === 0], ['stock', 'ให้ไปทั้งขวด', avail === 0]] as const).map(([k, label, off]) => (
             <button key={k} type="button" role="radio" aria-checked={how === k} disabled={off} onClick={() => { setMode(k); setQty(1); }} className={`min-h-11 rounded-lg border px-2 text-sm font-medium disabled:opacity-40 ${how === k ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={how === k ? { background: FA_GREEN } : undefined}>{label}</button>))}</div>
+          {inUse && <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs text-gray-700"><span>ขวดที่เปิดอยู่หมดแล้วหรือทิ้งแล้ว?</span><ConfirmButton label="ขวดนี้หมดแล้ว" confirmLabel="ยืนยัน?" disabled={busy} onConfirm={() => void finishBottle()} /></div>}
           <p className="mt-1.5 text-xs text-gray-600">{how === 'use' ? `ไม่ตัดสต็อก · นับจำนวนครั้งที่ใช้${op?.until ? ` · ขวดที่เปิดใช้ได้ถึง ${thaiDate(op.until)}` : ''}` : how === 'open' ? `ตัดสต็อก 1 ${item.unit} เป็นขวดที่เปิดใช้ แล้วนับการใช้ครั้งนี้${op?.expired ? ' · ขวดเดิมเกินกำหนดแล้ว' : inUse ? ' · ขวดเดิมจะถือว่าหมด' : ''}` : `ตัดสต็อกตามจำนวน${item.unit} — ใช้เมื่อให้ทั้งขวดที่ยังไม่เปิดไปเลย`}</p>
         </div>)}
       <div className="flex items-center justify-between mb-3">
