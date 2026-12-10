@@ -76,3 +76,17 @@ export type FaPublicState = {
 /** One row of a stock take (ตรวจนับ). `counted` null = not counted (no change). */
 export type FaCountLine = { itemId: string; counted: number | null; expiry?: string | null };
 export type FaCountInput = { createId: string; locationId: string; date: string; lines: FaCountLine[]; disposeLotIds: string[]; notes: string; hasIssue: boolean };
+
+/** Admin overview of every company that uses First Aid: counts only, no person is named anywhere. */
+export type FaOverviewMonth = { month: string; tickets: number; people: number; lines: number; illness: number };
+export type FaOverviewCompany = {
+  id: string; name: string; short: string;
+  points: number; countedThisMonth: number; lastCount: string | null; lastIssue: string | null;
+  items: number; ok: number; low: number; out: number; expiredLots: number; nearLots: number; pendingLots: number;
+  refill: { name: string; balance: number; min: number; out: boolean }[];
+  months: FaOverviewMonth[];
+  health: { group: string; label: string; count: number; thisMonth: number }[];
+  meds: { name: string; lines: number; thisMonth: number }[];
+  selfService: number;
+};
+export type FaOverview = { asOf: string; months: string[]; companies: FaOverviewCompany[] };

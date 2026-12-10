@@ -1,9 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, BarChart3, ChevronDown, ClipboardCheck, Image as ImageIcon, List, LogOut, PlusCircle, Settings2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronDown, ClipboardCheck, Image as ImageIcon, LayoutDashboard, List, LogOut, PlusCircle, Settings2 } from 'lucide-react';
 import { useAuth, type LoginCompanyOption } from '@/components/AuthProvider';
 import ModuleAccessDenied from '@/components/ModuleAccessDenied';
 import { CompanySwitcher } from '@/components/CompanySwitcher';
@@ -18,6 +18,9 @@ const NAV = [
   { href: '/first-aid/images', label: 'รูปยา', icon: ImageIcon },
   { href: '/first-aid/settings', label: 'ตั้งค่า', icon: Settings2 },
 ];
+/** Admins only, and first: every company on one page. */
+const OVERVIEW = { href: '/first-aid/overview', label: 'ภาพรวมทุกบริษัท', icon: LayoutDashboard };
+const HOME_KEY = 'fa.overviewShown';
 const COMPANY_KEY = 'fa.company'; const SCOPE_KEY = 'fa.scope';
 type CompanyOption = { company_id: string; company_name: string };
 
@@ -25,6 +28,15 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
   const { user, logout } = useAuth();
   const pathname = usePathname();
   const isAdmin = user?.role === 'admin';
+  const nav = useMemo(() => (isAdmin ? [OVERVIEW, ...NAV] : NAV), [isAdmin]);
+  const router = useRouter();
+  // An admin opening First Aid lands on the overview once per browser tab; after that "รายการยา" opens the list as usual.
+  useEffect(() => {
+    if (isAdmin && pathname === OVERVIEW.href) { try { window.sessionStorage.setItem(HOME_KEY, '1'); } catch { /* private mode */ } return; }
+    if (!isAdmin || pathname !== '/first-aid' || new URLSearchParams(window.location.search).get('company_id')) return;
+    try { if (window.sessionStorage.getItem(HOME_KEY)) return; window.sessionStorage.setItem(HOME_KEY, '1'); } catch { return; }
+    router.replace(OVERVIEW.href);
+  }, [isAdmin, pathname, router]);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [company, setCompanyState] = useState(() => (typeof window !== 'undefined' && window.localStorage.getItem(COMPANY_KEY)) || '');
   const [scope, setScopeState] = useState(() => (typeof window !== 'undefined' && window.localStorage.getItem(SCOPE_KEY)) || 'all');
@@ -102,7 +114,7 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
               </Link>
             </div>
             <nav className="hidden xl:flex items-center gap-1" aria-label="เมนูหลัก">
-              {NAV.map(({ href, label, icon: Icon }) => {
+              {nav.map(({ href, label, icon: Icon }) => {
                 const active = href === '/first-aid' ? pathname === href : pathname.startsWith(href);
                 return <Link key={href} href={href} aria-current={active ? 'page' : undefined} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${active ? 'text-white' : 'text-gray-600 hover:bg-gray-100'}`} style={active ? { background: FA_GREEN } : undefined}><Icon size={15} />{label}</Link>;
               })}
@@ -132,7 +144,7 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
             </div>
           </div>
           <nav className="xl:hidden flex gap-1 px-2 pb-2 overflow-x-auto" aria-label="เมนูหลัก">
-            {NAV.map(({ href, label, icon: Icon }) => {
+            {nav.map(({ href, label, icon: Icon }) => {
               const active = href === '/first-aid' ? pathname === href : pathname.startsWith(href);
               return <Link key={href} href={href} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm whitespace-nowrap ${active ? 'text-white font-medium' : 'text-gray-600'}`} style={active ? { background: FA_GREEN } : undefined}><Icon size={14} />{label}</Link>;
             })}

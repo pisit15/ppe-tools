@@ -659,6 +659,21 @@ test('shared notes: the admin text shows for every company until the company wri
   await assert.rejects(() => server.manageFirstAid(request('manage', { action: 'default-image-update', id: entry.id, usageNote: 'x'.repeat(301) }, { admin: true })), error => error.status === 400);
 });
 
+test('admin overview: every company with a point, counts only and no names, refused to staff', async () => {
+  await assert.rejects(() => server.loadFirstAidOverview(request('overview')), /ผู้ดูแลระบบ/);
+  db.tables.fa_documents = [{ id: randomUUID(), company_id: 'amt', kind: 'issue', location_id: ids.location, date: validation.bangkokDate(), recording_mode: 'staff', requester: { name: 'Test Collector', department: 'Test Department' }, voided_at: null }];
+  const doc = db.tables.fa_documents[0];
+  db.tables.fa_movements = [{ id: randomUUID(), company_id: 'amt', document_id: doc.id, item_id: ids.item, location_id: ids.location, quantity: 2, usage: 'stock', created_at: new Date().toISOString() }];
+  const view = await server.loadFirstAidOverview(request('overview', null, { admin: true }));
+  assert.equal(view.months.length, 12);
+  assert.deepEqual(view.companies.map(c => c.id), ['aab', 'amt']);
+  const amt = view.companies.find(c => c.id === 'amt');
+  const now = amt.months[11];
+  assert.deepEqual([now.tickets, now.people, now.lines], [1, 1, 1]);
+  assert.equal(amt.short, 'AMT');
+  assert.equal(JSON.stringify(view).includes('Test Collector'), false);
+});
+
 test('current QR: shown again without changing it, older links adopted only when they match, token never in any state', async () => {
   const hash = value => createHash('sha256').update(value).digest('hex');
   const point = () => db.tables.fa_locations[0];

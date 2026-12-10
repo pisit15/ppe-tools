@@ -4,8 +4,10 @@ import QRCode from 'qrcode';
 import { getSupabaseServer } from '@/lib/supabase';
 import { AccessError, assertCompany, assertSameOrigin, requireModuleActor, type ToolsActor } from '@/lib/toolsSession';
 import { FirstAidInputError, allowedKeys, bangkokDate, bool, calendarDate, integer, manualPerson, parseTransaction, readJsonBody, record, text, uuid } from './validation';
-import { FA_ANON_DEPARTMENT, FA_ANON_NAME, FA_ICONS, type FaCountInput, type FaDefaultImage, type FaIcon, type FaItem, type FirstAidEmployee, type PersonSnapshot, type TransactionInput, type TransactionLine } from './types';
+import { FA_ANON_DEPARTMENT, FA_ANON_NAME, FA_ICONS, type FaCountInput, type FaDefaultImage, type FaIcon, type FaItem, type FaEvent, type FaOverview, type FaOverviewCompany, type FirstAidEmployee, type PersonSnapshot, type TransactionInput, type TransactionLine } from './types';
 import { normalizeName, parseKeywords, pickDefault, suggestKeyword } from './default-images';
+import { itemStatus } from './model';
+import { HEALTH_GROUPS, healthRows } from './health';
 import { NOTIFY_MAX_PEOPLE, loadNotifySettings, notifyDispense, notifyTest, parsePersonKey, saveNotifySettings } from './notify';
 
 type DB = ReturnType<typeof getSupabaseServer>;
@@ -857,4 +859,73 @@ async function manageDefaultImages(db: DB, companyId: string, actor: ToolsActor,
   check(await db.from('fa_default_images').delete().eq('id', id));
   if (current.image_path && String(current.image_path).startsWith(DEFAULT_IMAGE_PREFIX)) await db.storage.from(FA_IMAGE_BUCKET).remove([current.image_path]).catch(() => undefined);
   return { ok: true };
+}
+
+// ── Admin overview: every company that uses First Aid on one page ─────────────────────────────────────────────
+const shiftMonth = (period: string, delta: number) => { const [y, m] = period.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + delta, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
+const overviewPersonKey = (document: Row) => { const p = (document.recipient_person || document.requester) as Row | null; if (!p) return ''; const k = String(p.id || p.code || p.name || '').trim().toLocaleLowerCase(); return k ? `${k}|${String(p.department || '').trim()}` : ''; };
+
+async function overviewCompany(db: DB, id: string, name: string, short: string, locations: Row[], months: string[], today: string): Promise<FaOverviewCompany> {
+  const from = `${months[0]}-01`; const thisMonth = months[months.length - 1];
+  const [itemRows, thresholdRows, lotRows, inspections, documents] = await Promise.all([
+    allRows(db, 'fa_items', ITEM_COLUMNS, id), allRows(db, 'fa_location_items', THRESHOLD_COLUMNS, id),
+    allRows(db, 'fa_lots', 'id,item_id,location_id,code,expiry,quantity', id),
+    db.from('fa_inspections').select('location_id,date').eq('company_id', id).order('date', { ascending: false }).limit(500).then(check),
+    db.from('fa_documents').select(DOCUMENT_COLUMNS).eq('company_id', id).eq('kind', 'issue').is('voided_at', null).gte('date', from).lte('date', today).limit(4000).then(check),
+  ]);
+  const docs: Row[] = documents || []; const movements: Row[] = [];
+  const ids = docs.map(row => row.id);
+  for (let offset = 0; offset < ids.length; offset += 100) movements.push(...(check(await db.from('fa_movements').select(MOVEMENT_COLUMNS).eq('company_id', id).in('document_id', ids.slice(offset, offset + 100))) || []));
+  const byId = new Map(docs.map(row => [row.id, row]));
+  const allItems = itemRows.map(row => mapItem(row)); const active = allItems.filter((_, index) => itemRows[index].active);
+  const lots = lotRows.map(mapLot);
+  const stock = { items: active, lots, thresholds: await withOpenedUses(db, id, thresholdRows, itemRows), asOf: today };
+  const statuses = active.map(item => ({ item, st: itemStatus(stock, item) }));
+  const ever = new Set(lots.map(l => l.itemId));
+  const refill = statuses.filter(r => (r.st.key === 'low' || r.st.key === 'out') && (r.st.min > 0 || ever.has(r.item.id))).sort((a, b) => (a.st.balance - a.st.min) - (b.st.balance - b.st.min));
+  const live = lots.filter(l => l.quantity > 0);
+  const days = (d: string) => Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+  const pendingItems = new Set(active.filter(i => i.trackExpiry).map(i => i.id));
+  const events = movements.filter(row => byId.has(row.document_id)).map(row => mapEvent(row, byId.get(row.document_id)!));
+  const rows = healthRows(events as unknown as FaEvent[], allItems, locations.map(l => ({ id: String(l.id), name: String(l.name) })));
+  const illnessIds = new Set(HEALTH_GROUPS.filter(g => g.illness).map(g => g.id));
+  const monthRows = months.map(month => {
+    const md = docs.filter(d => String(d.date).startsWith(month)); const mr = rows.filter(r => r.month === month);
+    return { month, tickets: md.length, people: new Set(md.map(overviewPersonKey).filter(Boolean)).size, lines: mr.length, illness: mr.filter(r => illnessIds.has(r.group)).length };
+  });
+  const health = HEALTH_GROUPS.filter(g => g.illness).map(g => ({ group: g.id, label: g.label, count: rows.filter(r => r.group === g.id).length, thisMonth: rows.filter(r => r.group === g.id && r.month === thisMonth).length })).filter(h => h.count > 0);
+  const meds = new Map<string, { name: string; lines: number; thisMonth: number }>();
+  for (const r of rows) { const key = normalizeName(r.item); const m = meds.get(key) || { name: r.item, lines: 0, thisMonth: 0 }; m.lines += 1; if (r.month === thisMonth) m.thisMonth += 1; meds.set(key, m); }
+  const points = locations.filter(l => String(l.type || '') !== FA_REGISTER_TYPE);
+  const counted = new Set(((inspections || []) as Row[]).filter(i => String(i.date).startsWith(thisMonth)).map(i => String(i.location_id)));
+  return {
+    id, name, short, points: points.length, countedThisMonth: points.filter(l => counted.has(String(l.id))).length,
+    lastCount: ((inspections || []) as Row[])[0]?.date || null, lastIssue: docs.reduce<string | null>((latest, d) => (!latest || d.date > latest ? d.date : latest), null),
+    items: active.length, ok: statuses.filter(r => r.st.key === 'ok').length, low: refill.filter(r => r.st.key === 'low').length, out: refill.filter(r => r.st.key === 'out').length,
+    expiredLots: live.filter(l => l.expiry && days(l.expiry) < 0).length, nearLots: live.filter(l => l.expiry && days(l.expiry) >= 0 && days(l.expiry) <= 90).length,
+    pendingLots: live.filter(l => !l.expiry && pendingItems.has(l.itemId)).length,
+    refill: refill.slice(0, 12).map(r => ({ name: r.item.name, balance: r.st.balance, min: r.st.min, out: r.st.key === 'out' })),
+    months: monthRows, health, meds: [...meds.values()].sort((a, b) => b.lines - a.lines).slice(0, 15),
+    selfService: docs.filter(d => String(d.date).startsWith(thisMonth) && d.recording_mode === 'self_service').length,
+  };
+}
+
+/** Every company with at least one active First Aid point, for EA SHE admins only. */
+export async function loadFirstAidOverview(request: NextRequest): Promise<FaOverview> {
+  const actor = await requireModuleActor(request, 'first-aid', 'First Aid & Medicine Control');
+  if (!actor.isAdmin) throw new AccessError('เฉพาะผู้ดูแลระบบจึงดูภาพรวมทุกบริษัทได้');
+  const db = getSupabaseServer(); const today = bangkokDate(); const thisMonth = today.slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, i - 11));
+  const locationRows: Row[] = check(await db.from('fa_locations').select('id,company_id,name,type').eq('active', true).limit(5000)) || [];
+  const companyIds = [...new Set(locationRows.map(row => String(row.company_id)))].sort();
+  const names: Row[] = companyIds.length ? check(await db.from('company_settings').select('company_id,company_name,full_name').in('company_id', companyIds)) || [] : [];
+  const nameOf = new Map(names.map(row => [String(row.company_id), row]));
+  const companies: FaOverviewCompany[] = [];
+  for (let i = 0; i < companyIds.length; i += 4) {
+    companies.push(...await Promise.all(companyIds.slice(i, i + 4).map(id => {
+      const n = nameOf.get(id);
+      return overviewCompany(db, id, n?.full_name || n?.company_name || id.toUpperCase(), n?.company_name || id.toUpperCase(), locationRows.filter(row => row.company_id === id), months, today);
+    })));
+  }
+  return { asOf: today, months, companies };
 }
