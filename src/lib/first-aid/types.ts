@@ -79,15 +79,17 @@ export type FaCountInput = { createId: string; locationId: string; date: string;
 
 /** Admin overview of every company that uses First Aid: counts only, no person is named anywhere. */
 /** identified = tickets that name who took the medicine; Excel imports name nobody, so their months have no people count. */
-export type FaOverviewMonth = { month: string; tickets: number; identified: number; people: number; lines: number; illness: number };
+export type FaOverviewMonth = { month: string; tickets: number; identified: number; imported: number; selfService: number; people: number; lines: number; illness: number };
 export type FaOverviewCompany = {
   id: string; name: string; short: string;
   points: number; countedThisMonth: number; lastCount: string | null; lastIssue: string | null;
   items: number; ok: number; low: number; out: number; expiredLots: number; nearLots: number; pendingLots: number;
+  /** Setup: items that have stock, items with a minimum (without one nothing can ever show as "refill"), points with a QR, bottles open past their date, problems reported and still open. */
+  stocked: number; withMin: number; qrPoints: number; openedExpired: number; openReports: number;
   refill: { name: string; balance: number; min: number; out: boolean }[];
   months: FaOverviewMonth[];
-  health: { group: string; label: string; count: number; thisMonth: number }[];
-  meds: { name: string; lines: number; thisMonth: number }[];
-  selfService: number;
+  /** byMonth follows FaOverview.months. */
+  health: { group: string; label: string; count: number; byMonth: number[] }[];
+  meds: { name: string; lines: number; byMonth: number[] }[];
 };
 export type FaOverview = { asOf: string; months: string[]; companies: FaOverviewCompany[] };

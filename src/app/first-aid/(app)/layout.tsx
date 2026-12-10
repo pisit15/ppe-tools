@@ -98,11 +98,13 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
   if (user.role !== 'admin' && (user.ppeRole === 'requester' || (user.allowedModules?.length && !user.allowedModules.includes('first-aid')))) return <ModuleAccessDenied moduleName="First Aid & Medicine Control" />;
   const visibleLocations = state?.locations.filter(l => !l.isRegister) || [];
   const isPrint = pathname.startsWith('/first-aid/settings/poster');
+  // The overview is about every company: no point picker, and the company picker opens that company instead of filtering.
+  const onOverview = pathname.startsWith(OVERVIEW.href);
 
   return (
     <FaContext.Provider value={ctx}>
       <div className="min-h-screen" style={{ background: PAGE_BG, color: VIZ.text }}>
-        <header className={`bg-white border-b border-gray-200 sticky top-0 z-30 ${isPrint ? 'print:hidden' : ''}`}>
+        <header className={`bg-white border-b border-gray-200 sticky top-0 z-30 ${isPrint || onOverview ? 'print:hidden' : ''}`}>
           <div ref={topRow} className="max-w-[1360px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <Link href="/" title="กลับ EA SHE Tools" aria-label="กลับ EA SHE Tools" className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
@@ -110,7 +112,7 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
               </Link>
               <Link href="/first-aid" className="flex items-center gap-2.5">
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white text-xl font-bold" style={{ background: FA_GREEN }} aria-hidden="true">+</span>
-                <span className="hidden sm:block leading-tight"><span className="block whitespace-nowrap font-semibold text-sm" style={{ color: FA_GREEN }}>First Aid</span><span className="block max-w-[120px] truncate text-xs text-gray-500">{companyName}</span></span>
+                <span className="hidden sm:block leading-tight"><span className="block whitespace-nowrap font-semibold text-sm" style={{ color: FA_GREEN }}>First Aid</span><span className="block max-w-[120px] truncate text-xs text-gray-500">{onOverview ? 'ทุกบริษัท' : companyName}</span></span>
               </Link>
             </div>
             <nav className="hidden xl:flex items-center gap-1" aria-label="เมนูหลัก">
@@ -120,7 +122,7 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
               })}
             </nav>
             <div className="flex items-center gap-2 text-sm">
-              {visibleLocations.length > 1 && (
+              {visibleLocations.length > 1 && !onOverview && (
                 <label className="hidden sm:flex items-center">
                   <select aria-label="เลือกจุดปฐมพยาบาล" title="เลือกจุดปฐมพยาบาล" value={scope} onChange={e => setScope(e.target.value)} className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 max-w-[180px]">
                     <option value="all">ทุกจุด ({visibleLocations.length})</option>
@@ -131,11 +133,11 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
               {!isAdmin && <CompanySwitcher />}
               {isAdmin && (
                 <div className="relative">
-                  <button type="button" onClick={() => setMenuOpen(o => !o)} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"><span className="max-w-[120px] truncate">{companyName}</span><ChevronDown size={14} /></button>
+                  <button type="button" onClick={() => setMenuOpen(o => !o)} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"><span className="max-w-[120px] truncate">{onOverview ? 'เปิดบริษัท' : companyName}</span><ChevronDown size={14} /></button>
                   {menuOpen && (<>
                     <button type="button" aria-label="ปิด" className="fixed inset-0 z-10 cursor-default" onClick={() => setMenuOpen(false)} />
                     <ul className="absolute right-0 mt-1 z-20 w-64 max-h-80 overflow-y-auto rounded-xl border border-gray-100 bg-white shadow-lg py-1">
-                      {companies.map(c => <li key={c.company_id}><button type="button" onClick={() => { setCompany(c.company_id); setMenuOpen(false); }} className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-50 ${c.company_id === company ? 'font-semibold' : 'text-gray-700'}`} style={c.company_id === company ? { color: FA_GREEN } : undefined}>{c.company_name}<span className="ml-2 text-xs text-gray-500">{c.company_id.toUpperCase()}</span></button></li>)}
+                      {companies.map(c => <li key={c.company_id}><button type="button" onClick={() => { setCompany(c.company_id); setMenuOpen(false); if (onOverview) router.push('/first-aid'); }} className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-50 ${c.company_id === company && !onOverview ? 'font-semibold' : 'text-gray-700'}`} style={c.company_id === company ? { color: FA_GREEN } : undefined}>{c.company_name}<span className="ml-2 text-xs text-gray-500">{c.company_id.toUpperCase()}</span></button></li>)}
                     </ul>
                   </>)}
                 </div>
@@ -155,7 +157,7 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
           {!company && isAdmin && <p className="text-sm text-gray-500">กรุณาเลือกบริษัทที่มุมขวาบน</p>}
           {children}
         </main>
-        {!isPrint && <footer className="max-w-7xl mx-auto px-3 sm:px-6 pb-8"><Link href="/" className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50"><ArrowLeft size={16} aria-hidden="true" />กลับ EA SHE Tools</Link></footer>}
+        {!isPrint && <footer className="max-w-7xl mx-auto px-3 sm:px-6 pb-8 print:hidden"><Link href="/" className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50"><ArrowLeft size={16} aria-hidden="true" />กลับ EA SHE Tools</Link></footer>}
       </div>
     </FaContext.Provider>
   );
