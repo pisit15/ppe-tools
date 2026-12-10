@@ -110,7 +110,7 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
   useEffect(() => {
     if (!open) return;
     setDraft(item); setErr(''); setPointEdits({}); if (!item) setCreateId(crypto.randomUUID());
-    setForm(item ? { name: item.name, generic: item.generic, description: item.description, category: item.category, unit: item.unit, min: soloMin ?? item.min, trackExpiry: item.trackExpiry, icon: item.icon, dispenseMode: item.dispenseMode, openLifeDays: item.openLifeDays ? String(item.openLifeDays) : '', containerMl: item.containerMl ? String(item.containerMl) : '', useMl: item.useMl ? String(item.useMl) : '', usageNote: item.usageNote || '', warningNote: item.warningNote || '' } : { name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '', dispenseMode: 'unit', openLifeDays: '', containerMl: '', useMl: '', usageNote: '', warningNote: '' });
+    setForm(item ? { name: item.name, generic: item.generic, description: item.description, category: item.category, unit: item.unit, min: soloMin ?? item.min, trackExpiry: item.trackExpiry, icon: item.icon, dispenseMode: item.dispenseMode, openLifeDays: item.openLifeDays ? String(item.openLifeDays) : '', containerMl: item.containerMl ? String(item.containerMl) : '', useMl: item.useMl ? String(item.useMl) : '', usageNote: item.usageNoteShared ? '' : item.usageNote || '', warningNote: item.warningNoteShared ? '' : item.warningNote || '' } : { name: '', generic: '', description: '', category: 'ยา', unit: 'เม็ด', min: 0, trackExpiry: true, icon: '', dispenseMode: 'unit', openLifeDays: '', containerMl: '', useMl: '', usageNote: '', warningNote: '' });
   }, [open, item, soloMin]);
   // What a point's box shows: the number typed for it here, or what saving will leave there — a point still on the
   // item's old standard follows the new one (the same rule the server applies), any other point keeps its own.
@@ -135,8 +135,8 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
           <div><label className={labelClass} htmlFor="if-desc">คำอธิบายสั้น <span className="text-gray-500 font-normal">(แสดงใต้ชื่อ เช่น แก้ปวด ลดไข้)</span></label><input id="if-desc" className={inputClass} maxLength={160} value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} /></div>
           <div><label className={labelClass} htmlFor="if-gen">ชื่อสามัญ / รายละเอียด</label><input id="if-gen" className={inputClass} maxLength={200} value={form.generic} onChange={e => setForm(f => ({ ...f, generic: e.target.value }))} /></div>
           {form.dispenseMode !== 'fixed' && <>
-            <div><label className={labelClass} htmlFor="if-usage">วิธีใช้ <span className="font-normal text-gray-500">(แสดงตอนเบิก · ไม่บังคับ)</span></label><textarea id="if-usage" rows={2} maxLength={300} className={inputClass} value={form.usageNote} onChange={e => setForm(f => ({ ...f, usageNote: e.target.value }))} placeholder="เช่น ครั้งละ 1–2 เม็ด ทุก 4–6 ชั่วโมง หลังอาหาร" /></div>
-            <div><label className={labelClass} htmlFor="if-warn">คำเตือน <span className="font-normal text-gray-500">(ผู้เบิกต้องกดรับทราบก่อนบันทึก · ไม่บังคับ)</span></label><textarea id="if-warn" rows={2} maxLength={300} className={inputClass} value={form.warningNote} onChange={e => setForm(f => ({ ...f, warningNote: e.target.value }))} placeholder="เช่น อาจทำให้ง่วง ห้ามขับรถหรือทำงานกับเครื่องจักร" />
+            <div><label className={labelClass} htmlFor="if-usage">วิธีใช้ <span className="font-normal text-gray-500">(แสดงตอนเบิก · ไม่บังคับ)</span></label><textarea id="if-usage" rows={2} maxLength={300} className={inputClass} value={form.usageNote} onChange={e => setForm(f => ({ ...f, usageNote: e.target.value }))} placeholder="เช่น ครั้งละ 1–2 เม็ด ทุก 4–6 ชั่วโมง หลังอาหาร" /><SharedNote text={item?.usageNoteShared ? item.usageNote : ''} own={form.usageNote} /></div>
+            <div><label className={labelClass} htmlFor="if-warn">คำเตือน <span className="font-normal text-gray-500">(ผู้เบิกต้องกดรับทราบก่อนบันทึก · ไม่บังคับ)</span></label><textarea id="if-warn" rows={2} maxLength={300} className={inputClass} value={form.warningNote} onChange={e => setForm(f => ({ ...f, warningNote: e.target.value }))} placeholder="เช่น อาจทำให้ง่วง ห้ามขับรถหรือทำงานกับเครื่องจักร" /><SharedNote text={item?.warningNoteShared ? item.warningNote : ''} own={form.warningNote} />
               <p className="mt-1 text-xs text-gray-500">ข้อความเรื่องขนาดยาและข้อห้ามควรให้พยาบาลหรือแพทย์ของบริษัทตรวจก่อนใช้จริง</p></div>
           </>}
           <div className="grid grid-cols-3 gap-2">
@@ -175,5 +175,16 @@ export function ItemFormModal({ open, item, onClose, onSaved }: { open: boolean;
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** The text EA SHE set for every company, shown under an empty field: it is what staff see until the company writes its own. */
+function SharedNote({ text, own }: { text: string; own: string }) {
+  if (!text) return null;
+  const active = !own.trim();
+  return (
+    <div className="mt-1 rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed" style={{ borderColor: active ? FA_GREEN : '#E5E7EB', background: active ? '#F0FAF4' : '#F9FAFB', color: active ? '#333333' : '#9CA3AF' }}>
+      <span className="font-semibold" style={{ color: active ? FA_GREEN : '#9CA3AF' }}>{active ? 'ใช้ข้อความมาตรฐาน' : 'ข้อความมาตรฐาน (ถูกแทนด้วยข้อความของบริษัท)'}</span> · <span className={active ? '' : 'line-through'}>{text}</span>
+    </div>
   );
 }

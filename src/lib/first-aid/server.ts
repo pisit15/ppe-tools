@@ -116,16 +116,17 @@ export function guessIcon(row: { name?: string; category?: string; unit?: string
   if (category === 'อุปกรณ์' || unit === 'เครื่อง' || unit === 'อัน') return 'device';
   return 'other';
 }
-function mapItem(row: Row, imageUrl: string | null = null, imageDefault = false): FaItem {
-  return { id: row.id, name: row.name, generic: row.generic || '', description: row.description || '', category: row.category, unit: row.unit, min: row.min, trackExpiry: row.track_expiry, icon: (row.icon as FaIcon) || guessIcon(row), imageUrl, hasImage: !!row.image_path, imageDefault, imageSource: row.image_source || '', dispenseMode: row.dispense_mode === 'shared' || row.dispense_mode === 'fixed' ? row.dispense_mode : 'unit', openLifeDays: row.open_life_days ?? null, containerMl: row.container_ml ?? null, useMl: row.use_ml ?? null, usageNote: row.usage_note || '', warningNote: row.warning_note || '' };
+function mapItem(row: Row, imageUrl: string | null = null, imageDefault = false, notes: { usage: string; warning: string } | null = null): FaItem {
+  const ownUsage = String(row.usage_note || ''); const ownWarning = String(row.warning_note || '');
+  return { id: row.id, name: row.name, generic: row.generic || '', description: row.description || '', category: row.category, unit: row.unit, min: row.min, trackExpiry: row.track_expiry, icon: (row.icon as FaIcon) || guessIcon(row), imageUrl, hasImage: !!row.image_path, imageDefault, imageSource: row.image_source || '', dispenseMode: row.dispense_mode === 'shared' || row.dispense_mode === 'fixed' ? row.dispense_mode : 'unit', openLifeDays: row.open_life_days ?? null, containerMl: row.container_ml ?? null, useMl: row.use_ml ?? null, usageNote: ownUsage || notes?.usage || '', warningNote: ownWarning || notes?.warning || '', usageNoteShared: !ownUsage && !!notes?.usage, warningNoteShared: !ownWarning && !!notes?.warning };
 }
 /** Shared default pictures live under this prefix of the private bucket; no company id can equal it (ids have no dot). */
 const DEFAULT_IMAGE_PREFIX = 'shared.defaults/';
-type DefaultRow = { id: string; title: string; keywords: string[]; image_path: string; image_source: string };
+type DefaultRow = { id: string; title: string; keywords: string[]; image_path: string | null; image_source: string; usage_note: string; warning_note: string };
 /** The library is decoration: if it cannot be read, items simply fall back to their pictograms. */
 async function loadDefaultImages(db: DB): Promise<DefaultRow[]> {
   try {
-    const { data, error } = await db.from('fa_default_images').select('id,title,keywords,image_path,image_source').order('created_at', { ascending: true }).limit(500);
+    const { data, error } = await db.from('fa_default_images').select('id,title,keywords,image_path,image_source,usage_note,warning_note').order('created_at', { ascending: true }).limit(500);
     if (error) throw error;
     return ((data as Row[] | null) || []).filter(row => Array.isArray(row.keywords)) as DefaultRow[];
   } catch (error) { console.error('first-aid: default pictures unavailable', error); return []; }
@@ -141,13 +142,19 @@ async function signImagePaths(db: DB, paths: string[]): Promise<Map<string, stri
 }
 /** An item shows its company's own picture; without one, the shared default whose keyword matches its name. */
 async function mapItems(db: DB, rows: Row[], defaults: DefaultRow[] = []): Promise<FaItem[]> {
-  const chosen = rows.map(row => (row.image_path ? { path: row.image_path as string, shared: false } : (() => { const d = defaults.length ? pickDefault(String(row.name || ''), defaults) : null; return d ? { path: d.image_path, shared: true } : null; })()));
+  // Pictures and notes are matched separately: the best keyword among entries that have a picture, and among entries that have a note.
+  const withPicture = defaults.filter(d => d.image_path); const withNotes = defaults.filter(d => d.usage_note || d.warning_note);
+  const chosen = rows.map(row => (row.image_path ? { path: row.image_path as string, shared: false } : (() => { const d = withPicture.length ? pickDefault(String(row.name || ''), withPicture) : null; return d?.image_path ? { path: d.image_path, shared: true } : null; })()));
   const urls = await signImagePaths(db, chosen.map(c => c?.path || ''));
-  return rows.map((row, index) => { const c = chosen[index]; const url = c ? urls.get(c.path) || null : null; return mapItem(row, url, !!c?.shared && !!url); });
+  return rows.map((row, index) => {
+    const c = chosen[index]; const url = c ? urls.get(c.path) || null : null;
+    const n = withNotes.length ? pickDefault(String(row.name || ''), withNotes) : null;
+    return mapItem(row, url, !!c?.shared && !!url, n ? { usage: n.usage_note || '', warning: n.warning_note || '' } : null);
+  });
 }
 async function mapDefaultImages(db: DB, defaults: DefaultRow[]): Promise<FaDefaultImage[]> {
-  const urls = await signImagePaths(db, defaults.map(d => d.image_path));
-  return defaults.map(d => ({ id: d.id, title: d.title, keywords: d.keywords, imageUrl: urls.get(d.image_path) || null, source: d.image_source || '' }));
+  const urls = await signImagePaths(db, defaults.map(d => d.image_path || ''));
+  return defaults.map(d => ({ id: d.id, title: d.title, keywords: d.keywords, imageUrl: d.image_path ? urls.get(d.image_path) || null : null, source: d.image_source || '', usageNote: d.usage_note || '', warningNote: d.warning_note || '' }));
 }
 function mapLot(row: Row) { return { id: row.id, itemId: row.item_id, locationId: row.location_id, code: row.code, expiry: row.expiry, quantity: row.quantity }; }
 function mapThreshold(row: Row) { return { itemId: row.item_id, locationId: row.location_id, min: row.min, openedAt: row.opened_at ?? null, openedLotCode: row.opened_lot_code || '', openedExpiry: row.opened_expiry ?? null }; }
@@ -293,11 +300,13 @@ async function transactionPayload(db: DB, companyId: string, input: TransactionI
   // not what the page sent, so the record shows what the person was told.
   let acknowledged: { itemId: string; warning: string }[] = [];
   if (input.kind === 'issue') {
-    const { data: warned, error } = await db.from('fa_items').select('id,name,warning_note').eq('company_id', companyId).in('id', [...new Set(input.lines.map(line => line.itemId))]).neq('warning_note', '');
+    const { data: rows, error } = await db.from('fa_items').select('id,name,warning_note').eq('company_id', companyId).in('id', [...new Set(input.lines.map(line => line.itemId))]);
     if (error) throw error;
-    const missing = ((warned || []) as Row[]).filter(row => String(row.warning_note || '').trim() && !(input.acknowledged || []).includes(String(row.id)));
+    const withNotes = (await loadDefaultImages(db)).filter(d => d.warning_note);
+    const warned = ((rows || []) as Row[]).map(row => ({ id: String(row.id), name: String(row.name), warning: String(row.warning_note || '').trim() || (withNotes.length ? pickDefault(String(row.name || ''), withNotes)?.warning_note || '' : '') })).filter(row => row.warning);
+    const missing = warned.filter(row => !(input.acknowledged || []).includes(row.id));
     if (missing.length) throw new FirstAidInputError(`กรุณาอ่านและกดรับทราบคำเตือนของ ${missing.map(row => row.name).join(', ')} ก่อนบันทึก`);
-    acknowledged = ((warned || []) as Row[]).filter(row => String(row.warning_note || '').trim()).map(row => ({ itemId: String(row.id), warning: String(row.warning_note) }));
+    acknowledged = warned.map(row => ({ itemId: row.id, warning: row.warning }));
   }
   return { ...(acknowledged.length ? { acknowledged } : {}), kind: input.kind, locationId: input.locationId, destinationId: input.destinationId || null, date: input.date, lines: input.lines, expiry: input.expiry || null, lotCode: input.lotCode || '', requester: requester || null, recipientPerson: recipientPerson || null, onBehalf: !!input.onBehalf, note: input.note || '', mode: publicRequest ? 'self_service' : 'staff' };
 }
@@ -451,7 +460,7 @@ async function createMasterRow(db: DB, table: 'fa_items' | 'fa_locations' | 'fa_
 export async function manageFirstAid(request: NextRequest) {
   const { actor, companyId } = await firstAidActor(request, true); const db = getSupabaseServer();
   const body = record(await readJsonBody(request)); const action = text(body.action, 'การดำเนินการ', 40);
-  if (!['location', 'item', 'thresholds', 'settings', 'inspection', 'visit', 'rotate-token', 'image-sign', 'image-from-url', 'image-clear', 'lot-expiry', 'count', 'archive-item', 'archive-location', 'close-opened', 'default-image-add', 'default-image-add-all', 'default-image-update', 'default-image-delete', 'qr-show', 'qr-adopt', 'void-issue', 'void-receive', 'issue-close', 'notify-load', 'notify-save', 'notify-test'].includes(action)) throw new FirstAidInputError('ไม่รองรับการดำเนินการนี้');
+  if (!['location', 'item', 'thresholds', 'settings', 'inspection', 'visit', 'rotate-token', 'image-sign', 'image-from-url', 'image-clear', 'lot-expiry', 'count', 'archive-item', 'archive-location', 'close-opened', 'default-image-add', 'default-image-add-all', 'default-image-update', 'default-image-delete', 'default-note-add', 'qr-show', 'qr-adopt', 'void-issue', 'void-receive', 'issue-close', 'notify-load', 'notify-save', 'notify-test'].includes(action)) throw new FirstAidInputError('ไม่รองรับการดำเนินการนี้');
   if (action === 'visit' && !actor.isAdmin) throw new AccessError('เฉพาะผู้ดูแลที่มีสิทธิ์ข้อมูลบริการห้องพยาบาล');
   // Authenticated writes initialize only their selected company's configuration.
   check(await db.from('fa_company_settings').upsert({ company_id: companyId }, { onConflict: 'company_id', ignoreDuplicates: true }));
@@ -556,7 +565,7 @@ export async function manageFirstAid(request: NextRequest) {
     check(await db.from(table).update({ active: bool(body.active, false) }).eq('company_id', companyId).eq('id', id));
     return { ok: true };
   }
-  if (action.startsWith('default-image-')) return manageDefaultImages(db, companyId, actor, action, body);
+  if (action.startsWith('default-image-') || action === 'default-note-add') return manageDefaultImages(db, companyId, actor, action, body);
   if (action === 'image-sign') {
     allowedKeys(body, ['action', 'itemId', 'ext']);
     const itemId = await scopedRow(db, 'fa_items', companyId, body.itemId);
@@ -802,7 +811,7 @@ async function manageDefaultImages(db: DB, companyId: string, actor: ToolsActor,
     if (same) {
       // Same medicine set again: replace the picture, keep the keywords the admin has tuned.
       check(await db.from('fa_default_images').update(values).eq('id', same.id));
-      await db.storage.from(FA_IMAGE_BUCKET).remove([same.image_path]).catch(() => undefined);
+      if (same.image_path) await db.storage.from(FA_IMAGE_BUCKET).remove([same.image_path]).catch(() => undefined);
       return { id: same.id, keywords: same.keywords, replaced: true };
     }
     const keywords = [suggestKeyword(title)];
@@ -826,16 +835,26 @@ async function manageDefaultImages(db: DB, companyId: string, actor: ToolsActor,
     }
     return { ok: true, added, skipped };
   }
+  const notes = (value: unknown, label: string) => text(value, label, 300, false);
+  if (action === 'default-note-add') {
+    // Notes for every company without a picture: a medicine many sites stock under different names.
+    allowedKeys(body, ['action', 'title', 'keywords', 'usageNote', 'warningNote']);
+    const usage_note = notes(body.usageNote, 'วิธีใช้'); const warning_note = notes(body.warningNote, 'คำเตือน');
+    if (!usage_note && !warning_note) throw new FirstAidInputError('ใส่วิธีใช้หรือคำเตือนอย่างน้อย 1 ช่อง');
+    const row = checkOne(await db.from('fa_default_images').insert({ title: text(body.title, 'ชื่อ', 160), keywords: cleanKeywords(body.keywords), usage_note, warning_note, image_path: null, created_by: `${actor.accountTable}:${actor.id}` }).select('id').single());
+    return { ok: true, id: row.id };
+  }
   const id = uuid(body.id, 'รหัสรูปเริ่มต้น');
   const current = check(await db.from('fa_default_images').select('id,image_path').eq('id', id).maybeSingle()) as Row | null;
   if (!current) throw new FirstAidInputError('ไม่พบรูปเริ่มต้นนี้', 404);
   if (action === 'default-image-update') {
-    allowedKeys(body, ['action', 'id', 'title', 'keywords']);
-    check(await db.from('fa_default_images').update({ ...(body.title != null ? { title: text(body.title, 'ชื่อ', 160) } : {}), keywords: cleanKeywords(body.keywords), updated_at: new Date().toISOString() }).eq('id', id));
+    allowedKeys(body, ['action', 'id', 'title', 'keywords', 'usageNote', 'warningNote']);
+    check(await db.from('fa_default_images').update({ ...(body.title != null ? { title: text(body.title, 'ชื่อ', 160) } : {}), ...(body.keywords != null ? { keywords: cleanKeywords(body.keywords) } : {}),
+      ...(body.usageNote !== undefined ? { usage_note: notes(body.usageNote, 'วิธีใช้') } : {}), ...(body.warningNote !== undefined ? { warning_note: notes(body.warningNote, 'คำเตือน') } : {}), updated_at: new Date().toISOString() }).eq('id', id));
     return { ok: true };
   }
   allowedKeys(body, ['action', 'id']);
   check(await db.from('fa_default_images').delete().eq('id', id));
-  if (String(current.image_path).startsWith(DEFAULT_IMAGE_PREFIX)) await db.storage.from(FA_IMAGE_BUCKET).remove([current.image_path]).catch(() => undefined);
+  if (current.image_path && String(current.image_path).startsWith(DEFAULT_IMAGE_PREFIX)) await db.storage.from(FA_IMAGE_BUCKET).remove([current.image_path]).catch(() => undefined);
   return { ok: true };
 }

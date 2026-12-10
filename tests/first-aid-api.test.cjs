@@ -629,6 +629,36 @@ test('shared default pictures reach every company and the public page, never rep
   assert.equal(db.tables.fa_default_images.length, 1);
 });
 
+test('shared notes: the admin text shows for every company until the company writes its own, and it is what gets acknowledged', async () => {
+  db.storage = { from: () => ({ createSignedUrls: async paths => ({ data: paths.map(p => ({ path: p, signedUrl: `https://signed.test/${p}` })) }) }) };
+  // Only an admin writes shared notes; a text-only entry needs at least one note.
+  const add = { action: 'default-note-add', title: 'Gauze pad', keywords: ['gauze'], usageNote: 'ปิดแผลหลังทำความสะอาด', warningNote: 'ห้ามใช้ซ้ำ' };
+  await assert.rejects(() => server.manageFirstAid(request('manage', add)), /ผู้ดูแลระบบ/);
+  await assert.rejects(() => server.manageFirstAid(request('manage', { ...add, usageNote: '', warningNote: ' ' }, { admin: true })), /อย่างน้อย 1 ช่อง/);
+  await server.manageFirstAid(request('manage', add, { admin: true }));
+  const entry = db.tables.fa_default_images[0];
+  assert.deepEqual([entry.image_path, entry.usage_note, entry.warning_note], [null, 'ปิดแผลหลังทำความสะอาด', 'ห้ามใช้ซ้ำ']);
+  // The company wrote nothing → the shared text, marked as shared; a text-only entry gives no picture.
+  let item = (await server.loadFirstAidState('amt', actor())).items[0];
+  assert.deepEqual([item.usageNote, item.usageNoteShared, item.warningNote, item.warningNoteShared, item.imageDefault], ['ปิดแผลหลังทำความสะอาด', true, 'ห้ามใช้ซ้ำ', true, false]);
+  assert.equal((await server.loadPublicFirstAidState(token)).items[0].warningNote, 'ห้ามใช้ซ้ำ');
+  // The shared warning has to be acknowledged, and the stored text is the shared one.
+  await assert.rejects(server.postFirstAidTransaction(request('transactions', tx())), /กดรับทราบคำเตือนของ Gauze/);
+  await server.postFirstAidTransaction(request('transactions', tx({ acknowledged: [ids.item] })));
+  assert.deepEqual(db.rpcCalls.filter(row => row.name === 'fa_post_transaction').pop().args.p_payload.acknowledged, [{ itemId: ids.item, warning: 'ห้ามใช้ซ้ำ' }]);
+  // The company's own warning wins and is what gets stored; its empty usage still falls back.
+  db.tables.fa_items[0].warning_note = 'ของบริษัท';
+  item = (await server.loadFirstAidState('amt', actor())).items[0];
+  assert.deepEqual([item.usageNote, item.usageNoteShared, item.warningNote, item.warningNoteShared], ['ปิดแผลหลังทำความสะอาด', true, 'ของบริษัท', false]);
+  await server.postFirstAidTransaction(request('transactions', tx({ acknowledged: [ids.item] })));
+  assert.deepEqual(db.rpcCalls.filter(row => row.name === 'fa_post_transaction').pop().args.p_payload.acknowledged, [{ itemId: ids.item, warning: 'ของบริษัท' }]);
+  // The admin edits or clears the shared text; an update without note keys leaves them alone.
+  await server.manageFirstAid(request('manage', { action: 'default-image-update', id: entry.id, warningNote: '' }, { admin: true }));
+  await server.manageFirstAid(request('manage', { action: 'default-image-update', id: entry.id, keywords: ['gauze', 'ก๊อซ'] }, { admin: true }));
+  assert.deepEqual([entry.usage_note, entry.warning_note, entry.keywords], ['ปิดแผลหลังทำความสะอาด', '', ['gauze', 'ก๊อซ']]);
+  await assert.rejects(() => server.manageFirstAid(request('manage', { action: 'default-image-update', id: entry.id, usageNote: 'x'.repeat(301) }, { admin: true })), error => error.status === 400);
+});
+
 test('current QR: shown again without changing it, older links adopted only when they match, token never in any state', async () => {
   const hash = value => createHash('sha256').update(value).digest('hex');
   const point = () => db.tables.fa_locations[0];
