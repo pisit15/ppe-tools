@@ -17,8 +17,7 @@ type Row = Record<string, any>;
 type SendResult = { status: number; error?: string };
 
 export const NOTIFY_MAX_PEOPLE = 20;
-const SOURCES = ['company_users', 'tools_users', 'admin_accounts'] as const;
-type Source = (typeof SOURCES)[number];
+type Source = 'company_users' | 'tools_users' | 'admin_accounts';
 const SITE = 'https://tools.eashe.org/first-aid';
 const MAX_STOCK_ROWS = 15;
 const MAX_TAKEN_ROWS = 8;
@@ -36,23 +35,42 @@ const hasFirstAid = (row: Row) => !Array.isArray(row.allowed_modules) || row.all
 /**
  * Linked LINE accounts that may receive this company's messages: active accounts of the company with the First Aid
  * module, and group admins. Keyed by account. `lineUserId` is only used inside this module, never sent to a page.
+ *
+ * One person often has an account in several companies (the admin "หลายบริษัท" flow: same table, same username, same
+ * password hash — the rule of accountCompanies.ts) but linked LINE through only one of them. Such a person counts as
+ * linked for every company where they have an account, under that company's own account key.
  */
 async function linkedAccounts(db: DB, companyId: string): Promise<(NotifyCandidate & { lineUserId: string })[]> {
-  const { data: links, error } = await db.from('line_links').select('line_user_id,account_source,account_id,company_id').in('company_id', [companyId, 'admin']);
-  if (error) throw error;
   const out: (NotifyCandidate & { lineUserId: string })[] = [];
-  for (const source of SOURCES) {
-    const mine = ((links || []) as Row[]).filter(l => l.account_source === source);
+  const seen = new Set<string>();
+  const push = (c: NotifyCandidate & { lineUserId: string }) => { if (!seen.has(c.key)) { seen.add(c.key); out.push(c); } };
+  // Group admins: linked directly.
+  const { data: adminLinks, error: adminErr } = await db.from('line_links').select('line_user_id,account_id').eq('account_source', 'admin_accounts');
+  if (adminErr) throw adminErr;
+  if (adminLinks?.length) {
+    const { data: admins, error } = await db.from('admin_accounts').select('id,username,display_name,is_active').in('id', (adminLinks as Row[]).map(l => l.account_id));
+    if (error) throw error;
+    for (const link of adminLinks as Row[]) {
+      const acc = ((admins || []) as Row[]).find(a => String(a.id) === String(link.account_id));
+      if (acc && acc.is_active !== false) push({ key: `admin_accounts:${acc.id}`, name: acc.display_name && acc.display_name !== acc.username ? `${acc.display_name} (${acc.username})` : String(acc.username), companyId: 'admin', admin: true, lineUserId: String(link.line_user_id) });
+    }
+  }
+  for (const source of ['company_users', 'tools_users'] as const) {
+    const { data: rows, error } = await db.from(source).select('id,username,display_name,is_active,company_id,allowed_modules,password').eq('company_id', companyId).eq('is_active', true);
+    if (error) throw error;
+    const mine = ((rows || []) as Row[]).filter(hasFirstAid);
     if (!mine.length) continue;
-    const columns = source === 'admin_accounts' ? 'id,username,display_name,is_active' : 'id,username,display_name,is_active,company_id,allowed_modules';
-    const { data: accounts, error: accErr } = await db.from(source).select(columns).in('id', mine.map(l => l.account_id));
-    if (accErr) throw accErr;
-    for (const link of mine) {
-      const acc = ((accounts || []) as Row[]).find(a => String(a.id) === String(link.account_id));
-      if (!acc || acc.is_active === false) continue;
-      const admin = source === 'admin_accounts';
-      if (!admin && (String(acc.company_id) !== companyId || String(link.company_id) !== companyId || !hasFirstAid(acc))) continue;
-      out.push({ key: `${source}:${acc.id}`, name: String(acc.display_name || acc.username), companyId: admin ? 'admin' : companyId, admin, lineUserId: String(link.line_user_id) });
+    const { data: links, error: linkErr } = await db.from('line_links').select('line_user_id,account_id,company_id').eq('account_source', source);
+    if (linkErr) throw linkErr;
+    const elsewhere = ((links || []) as Row[]).filter(l => String(l.company_id) !== companyId);
+    const { data: others, error: otherErr } = elsewhere.length ? await db.from(source).select('id,username,password,is_active').in('id', elsewhere.map(l => l.account_id)) : { data: [], error: null };
+    if (otherErr) throw otherErr;
+    for (const acc of mine) {
+      const name = String(acc.display_name || acc.username);
+      const direct = ((links || []) as Row[]).find(l => String(l.company_id) === companyId && String(l.account_id) === String(acc.id));
+      const sameUser = (o: Row) => o.is_active !== false && !!acc.password && o.password === acc.password && String(o.username).toLowerCase() === String(acc.username).toLowerCase();
+      const via = direct || elsewhere.find(l => ((others || []) as Row[]).some(o => String(o.id) === String(l.account_id) && sameUser(o)));
+      if (via) push({ key: `${source}:${acc.id}`, name, companyId, admin: false, lineUserId: String(via.line_user_id) });
     }
   }
   return out.sort((a, b) => Number(a.admin) - Number(b.admin) || a.name.localeCompare(b.name, 'th'));

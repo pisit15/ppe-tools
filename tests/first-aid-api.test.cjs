@@ -382,6 +382,22 @@ test('notify settings: the actions accept only account keys, need a person befor
   const loaded = await server.manageFirstAid(request('manage', { action: 'notify-load' }));
   assert.deepEqual(loaded.candidates.map(c => c.name), ['พยาบาล']);
   assert.equal(JSON.stringify(loaded).includes('U1'), false); // the LINE user id never reaches the page
+  // one person with accounts in several companies who linked LINE through another company's account counts here too
+  // (same username and password hash); someone else with the same username but another password does not
+  const film = randomUUID(); const filmAmt = randomUUID(); const namesake = randomUUID(); const namesakeOther = randomUUID();
+  db.tables.company_users.push(
+    { id: film, username: 'Film', display_name: 'วนัชพร', is_active: true, company_id: 'amt', allowed_modules: null, password: 'hash-1' },
+    { id: filmAmt, username: 'film', display_name: 'วนัชพร', is_active: true, company_id: 'gtr', allowed_modules: null, password: 'hash-1' },
+    { id: namesake, username: 'Ann', display_name: 'แอน', is_active: true, company_id: 'amt', allowed_modules: null, password: 'hash-2' },
+    { id: namesakeOther, username: 'Ann', display_name: 'แอนอีกคน', is_active: true, company_id: 'gtr', allowed_modules: null, password: 'hash-3' });
+  db.tables.line_links.push(
+    { line_user_id: 'U9', account_source: 'company_users', account_id: filmAmt, company_id: 'gtr' },
+    { line_user_id: 'U8', account_source: 'company_users', account_id: namesakeOther, company_id: 'gtr' },
+    { line_user_id: 'UA', account_source: 'admin_accounts', account_id: 3, company_id: 'admin' });
+  db.tables.admin_accounts = [{ id: 3, username: 'jobs', display_name: 'Super Admin', is_active: true }];
+  const again = await server.manageFirstAid(request('manage', { action: 'notify-load' }));
+  assert.deepEqual(again.candidates.map(c => [c.key, c.name]), [[`company_users:${mine}`, 'พยาบาล'], [`company_users:${film}`, 'วนัชพร'], ['admin_accounts:3', 'Super Admin (jobs)']]);
+  assert.equal(JSON.stringify(again).includes('hash-'), false);
 });
 
 test('a unit cannot change after any lot or movement exists, including zero stock', async () => {
