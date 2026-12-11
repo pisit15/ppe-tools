@@ -12,17 +12,21 @@ import { MonthlySummary } from './MonthlySummary';
 import { MonthsTab } from './MonthsTab';
 import { ExpiryTab } from './ExpiryTab';
 import { HistoryTab } from './HistoryTab';
+import { WatchTab } from './WatchTab';
+import { WATCH_DAYS } from '@/lib/first-aid/health-watch';
 
 /** Shared-use items are counted in uses, everything else in its own unit. */
 const tallyUnit = (item: FaItem | undefined) => (item?.dispenseMode === 'shared' ? 'ครั้ง' : item?.unit || '');
 
-type Tab = 'summary' | 'tally' | 'months' | 'health' | 'expiry' | 'history';
+type Tab = 'summary' | 'tally' | 'months' | 'health' | 'watch' | 'expiry' | 'history';
 /** `monthly` tabs follow the month picker; the others always show their own window (12 months back, or 12 months ahead). */
 const TABS: { id: Tab; label: string; monthly: boolean; print: boolean }[] = [
   { id: 'summary', label: 'สรุปรายเดือน', monthly: true, print: true },
   { id: 'tally', label: 'ตารางรายวัน', monthly: true, print: true },
   { id: 'months', label: 'แนวโน้ม 12 เดือน', monthly: false, print: true },
   { id: 'health', label: 'อาการเจ็บป่วย', monthly: false, print: true },
+  // Names people: not offered for printing, so a list of who is unwell is not left on a printer.
+  { id: 'watch', label: 'เฝ้าระวังสุขภาพ', monthly: false, print: false },
   { id: 'expiry', label: 'วันหมดอายุ', monthly: false, print: true },
   { id: 'history', label: 'ประวัติรายการ', monthly: true, print: false },
 ];
@@ -67,7 +71,7 @@ function ReportPage() {
   }, [state, tab, period, company, prevKey, prevData]);
   const prevEvents = useMemo(() => (prevData?.key === prevKey ? prevData.events.filter(e => !e.voided && (scope === 'all' || e.locationId === scope)) : null), [prevData, prevKey, scope]);
   useEffect(() => {
-    if (!state || (tab !== 'months' && tab !== 'health') || year) return; let cancelled = false;
+    if (!state || (tab !== 'months' && tab !== 'health' && tab !== 'watch') || year) return; let cancelled = false;
     loadHistory(company, `${shiftPeriod(currentPeriod(), -11)}-01`, bangkokToday()).then(r => { if (!cancelled) setYear({ company, events: r.events }); }).catch(() => { if (!cancelled) setYear({ company, events: [] }); });
     return () => { cancelled = true; };
   }, [state, tab, year, company]);
@@ -85,7 +89,7 @@ function ReportPage() {
   const locName = state.locations.find(l => l.id === scope)?.name || '';
   const isCurrent = period === currentPeriod();
   const where = `${state.company.short} · ${locName || `ทุกจุด (${points.length})`}`;
-  const window12 = tab === 'expiry' ? '12 เดือนข้างหน้า' : `${thaiPeriod(shiftPeriod(currentPeriod(), -11))} – ${thaiPeriod(currentPeriod())}`;
+  const window12 = tab === 'expiry' ? '12 เดือนข้างหน้า' : tab === 'watch' ? `${WATCH_DAYS} วันที่ผ่านมา · ทุกจุด` : `${thaiPeriod(shiftPeriod(currentPeriod(), -11))} – ${thaiPeriod(currentPeriod())}`;
   return (
     <div className="space-y-4">
       {tab === 'tally' && <style>{'@media print { @page { size: A4 landscape; margin: 8mm; } }'}</style>}
@@ -115,6 +119,7 @@ function ReportPage() {
       {tab === 'tally' && <TallyTab events={events === null ? null : scoped} period={period} locName={locName} onExport={provideExport} onError={fail} />}
       {tab === 'months' && <MonthsTab events={year} />}
       {tab === 'health' && <HealthTab events={year} onError={fail} />}
+      {tab === 'watch' && <WatchTab events={year} />}
       {tab === 'expiry' && <ExpiryTab />}
       {tab === 'history' && <HistoryTab events={events === null ? null : monthAll} period={period} onDone={done} />}
       <ToastView toast={toast} />

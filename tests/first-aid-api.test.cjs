@@ -690,7 +690,8 @@ test('report counting rules: tickets, distinct people, same days of the month, a
     ev('d7', '2026-11-23', 'c', { voided: { at: 'x', by: 'x', reason: 'x' } }),
     ev('d8', '2026-11-24', 'c', { kind: 'receive' }),
   ];
-  assert.deepEqual(stats.headline(month), { tickets: 6, people: 2, unknown: 2, lines: 7, selfTickets: 1, repeat: 1 });
+  assert.deepEqual(stats.headline(month), { tickets: 6, people: 2, unknown: 2, lines: 7, selfTickets: 1, repeat: 0 });
+  assert.equal(stats.headline([...month, ev('d10', '2026-11-25', 'a')]).repeat, 1); // a fourth ticket
   // the first 5 days only: two tickets, one person
   assert.deepEqual([stats.headline(stats.upToDay(month, 5)).tickets, stats.headline(stats.upToDay(month, 5)).people], [2, 1]);
   assert.equal(stats.dayPrecise(month), true);
@@ -701,6 +702,36 @@ test('report counting rules: tickets, distinct people, same days of the month, a
   // 02:30 UTC is 09:30 in Bangkok; 3 Nov 2026 is a Tuesday. A ticket keyed in on a later day is not counted.
   const pattern = stats.timePattern([ev('t1', '2026-11-03', 'a'), ev('t2', '2026-11-03', 'b', { recordedAt: '2026-11-05T02:30:00Z' }), ev('t3', '2026-11-03', null, { recordingMode: 'legacy' })]);
   assert.deepEqual([pattern.counted, pattern.total, pattern.grid[1][2]], [1, 3, 1]);
+});
+
+test('health watch: 4 visits in 30 days or 8 in 90, a day counts once, supplies and unnamed tickets are left out', () => {
+  const watch = load('src/lib/first-aid/health-watch.ts');
+  const item = { id: ids.item, name: 'Paracetamol 500 mg', generic: '', description: '', category: 'ยา', unit: 'เม็ด', dispenseMode: 'unit' };
+  const mask = { id: randomUUID(), name: 'หน้ากากอนามัย', generic: '', description: '', category: 'เวชภัณฑ์', unit: 'ชิ้น', dispenseMode: 'unit' };
+  const ev = (date, who, extra = {}) => ({ id: randomUUID(), documentId: randomUUID(), date, datePrecision: 'day', kind: 'issue', itemId: item.id, locationId: ids.location, quantity: 1, usage: 'stock', allocations: [],
+    requester: who ? { id: who, code: who.toUpperCase(), name: `คุณ ${who}`, department: 'ผลิต' } : null, recipientPerson: null, recipient: '', onBehalf: false, note: 'ปวดหัว / ไข้', recordedBy: { id: 'x', name: 'x', identityMethod: 'authenticated_session' }, recordingMode: 'staff', recordedAt: `${date}T02:00:00Z`, voided: null, ...extra });
+  const today = '2026-12-11';
+  const events = [
+    // a: four different days inside 30 days → listed
+    ev('2026-12-10', 'a'), ev('2026-12-05', 'a'), ev('2026-11-28', 'a'), ev('2026-11-20', 'a'),
+    // b: four tickets but two on the same day → three visits → one short → "near"
+    ev('2026-12-09', 'b'), ev('2026-12-09', 'b'), ev('2026-12-01', 'b'), ev('2026-11-25', 'b'),
+    // c: three illness days and a box of masks → the masks do not count → near, not listed
+    ev('2026-12-08', 'c'), ev('2026-12-02', 'c'), ev('2026-11-27', 'c'), ev('2026-12-10', 'c', { itemId: mask.id, note: 'เติมกล่องประจำทีม' }),
+    // d: eight days spread over 90 days, only two of them in the last 30 → listed by the long rule
+    ...['2026-12-03', '2026-11-15', '2026-11-05', '2026-10-28', '2026-10-20', '2026-10-10', '2026-10-01', '2026-09-20'].map(d => ev(d, 'd')),
+    // e: two days only → not on any list
+    ev('2026-12-04', 'e'), ev('2026-11-30', 'e'),
+    // nobody named, a cancelled ticket, and one older than the window
+    ev('2026-12-06', null), ev('2026-12-07', 'a', { voided: { at: 'x', by: 'x', reason: 'x' } }), ev('2026-09-01', 'a'),
+  ];
+  const result = watch.healthWatch(events, [item, mask], today);
+  assert.deepEqual(result.people.map(p => [p.code, p.level, p.counts]), [['A', 'watch', [4, 4]], ['D', 'watch', [2, 8]], ['B', 'near', [3, 3]], ['C', 'near', [3, 3]]]);
+  assert.equal(result.from, '2026-09-13');
+  assert.equal(result.unnamedTickets, 1);
+  assert.deepEqual([result.people[0].name, result.people[0].department, result.people[0].groups[0].visits, result.people[0].lastVisit], ['คุณ a', 'ผลิต', 4, '2026-12-10']);
+  // five people of one department with the same complaint inside 30 days → a cluster, as counts
+  assert.deepEqual(result.clusters.map(c => [c.department, c.people]), [['ผลิต', 5]]);
 });
 
 test('current QR: shown again without changing it, older links adopted only when they match, token never in any state', async () => {

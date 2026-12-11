@@ -20,13 +20,15 @@ function ticketsOf(events: FaEvent[]) {
   return docs;
 }
 
-export type Headline = { tickets: number; people: number; /** tickets that name nobody */ unknown: number; lines: number; selfTickets: number; /** people with three or more tickets in the period */ repeat: number };
+export type Headline = { tickets: number; people: number; /** tickets that name nobody */ unknown: number; lines: number; selfTickets: number; /** people with REPEAT_TICKETS or more tickets in the period */ repeat: number };
+/** The health watch lists a person at 4 visits in 30 days; the monthly count uses the same number. */
+export const REPEAT_TICKETS = 4;
 export function headline(events: FaEvent[]): Headline {
   const issues = issuesOf(events); const docs = ticketsOf(events);
   const perPerson = new Map<string, number>(); for (const key of docs.values()) if (key) perPerson.set(key, (perPerson.get(key) || 0) + 1);
   return {
     tickets: docs.size, people: perPerson.size, unknown: [...docs.values()].filter(k => !k).length, lines: issues.filter(e => e.usage !== 'open').length,
-    selfTickets: new Set(issues.filter(e => e.recordingMode === 'self_service').map(e => e.documentId)).size, repeat: [...perPerson.values()].filter(n => n >= 3).length,
+    selfTickets: new Set(issues.filter(e => e.recordingMode === 'self_service').map(e => e.documentId)).size, repeat: [...perPerson.values()].filter(n => n >= REPEAT_TICKETS).length,
   };
 }
 
