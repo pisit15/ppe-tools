@@ -101,10 +101,19 @@ export const PROJECTS: Project[] = [
     href: '/visitor',
     ready: true,
   },
+  {
+    id: 'learn',
+    name: 'E-Learning',
+    description: 'หลักสูตรออนไลน์ของ EA SHE — ดูวิดีโอ อ่านเนื้อหา แล้วทำแบบทดสอบ ติดตามผลการเรียนรายบุคคล',
+    icon: 'graduation',
+    color: 'from-indigo-600 to-violet-700',
+    href: '/learn',
+    ready: true,
+  },
 ];
 
 // Module-level access control (allowed_modules on company_users / tools_users rows)
-export type ModuleId = 'ppe' | 'she' | 'chemical' | 'first-aid' | 'permit' | 'procurement' | 'inspect' | 'ohse' | 'visitor';
+export type ModuleId = 'ppe' | 'she' | 'chemical' | 'first-aid' | 'permit' | 'procurement' | 'inspect' | 'ohse' | 'visitor' | 'learn';
 export const MODULE_LABELS: Record<ModuleId, string> = {
   'first-aid': 'First Aid & Medicine Control',
   ppe: 'PPE Inventory',
@@ -115,9 +124,10 @@ export const MODULE_LABELS: Record<ModuleId, string> = {
   inspect: 'Equipment Inspection',
   ohse: 'SHE Data Center',
   visitor: 'Visitor Access',
+  learn: 'E-Learning',
 };
 /** Every id an admin can tick for a user, in display order. */
-export const MODULE_IDS: ModuleId[] = ['first-aid', 'ppe', 'chemical', 'she', 'permit', 'inspect', 'visitor', 'procurement', 'ohse'];
+export const MODULE_IDS: ModuleId[] = ['first-aid', 'ppe', 'chemical', 'she', 'permit', 'inspect', 'visitor', 'procurement', 'ohse', 'learn'];
 
 // User type returned from auth
 export type AuthUser = {
