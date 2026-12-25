@@ -292,3 +292,43 @@ test('mobile purchase quantity and remarks save the correct product and survive 
   expect(savedPurchases).toHaveLength(2);
   await expectReportFitsViewport(page);
 });
+
+test('every company together counts products beyond the first 1000 rows', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-03T05:00:00Z'));
+  // 17 companies with one shared catalogue. Two items per company need ordering, and one of those
+  // sorts after the first 1000 names.
+  const products = Array.from({ length: 17 * 200 }, (_, i) => ({
+    id: `p${i}`, company_id: `c${i % 17}`, name: `Item ${String(Math.floor(i / 17)).padStart(3, '0')}`,
+    type: 'PPE', unit: 'ชิ้น', is_active: true, can_reorder: true,
+  }));
+  const needsOrder = product => ['Item 010', 'Item 190'].includes(product.name);
+  const lists = {
+    '/api/ppe/products': products,
+    '/api/ppe/stock': products.map(product => ({ product_id: product.id, current_stock: needsOrder(product) ? 1 : 40 })),
+    '/api/ppe/transactions': products.filter(needsOrder).map(product => ({
+      id: `usage-${product.id}`, product_id: product.id, transaction_type: 'stock_out', transaction_date: '2026-10-01', quantity: 30,
+    })),
+  };
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    expect(route.request().method()).toBe('GET');
+    if (lists[url.pathname]) {
+      expect(url.searchParams.get('company_id')).toBe('all');
+      // Like the real routes: 1000 rows unless the page asks for more.
+      return route.fulfill({ json: { data: lists[url.pathname].slice(0, Number(url.searchParams.get('limit')) || 1000) } });
+    }
+    const other = {
+      '/api/auth/session': { user: { id: 'test-admin', username: 'test-admin', role: 'admin', companyId: 'admin', companyName: 'Admin', displayName: 'Test Admin' } },
+      '/api/companies': [{ company_id: 'c1', company_name: 'C1' }],
+      '/api/ppe/order-settings': { data: null },
+      '/api/ppe/order-remarks': { data: [] },
+    };
+    expect(Object.hasOwn(other, url.pathname), `Unexpected API request: ${url.pathname}`).toBe(true);
+    return route.fulfill({ json: other[url.pathname] });
+  });
+  await page.goto('/ppe/reports/order?company_id=all');
+  await expect(page.getByText('แสดง 30 จาก 3400 รายการ')).toBeVisible();
+  await expect(page.getByText('เฉพาะที่ต้องสั่งซื้อ (34)')).toBeVisible();
+  await page.getByRole('checkbox', { name: /เฉพาะที่ต้องสั่งซื้อ/ }).check();
+  await expect(page.getByText('แสดง 30 จาก 34 รายการ')).toBeVisible();
+});

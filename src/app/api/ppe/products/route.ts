@@ -6,23 +6,38 @@ export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
     const companyId = searchParams.get('company_id') || 'default';
+    const limit = parseInt(searchParams.get('limit') || '') || 1000;
 
     let db;
     try { db = getSupabaseServer(); } catch { db = supabase; }
-    let query = db
-      .from('ppe_products')
-      .select('*');
 
-    // Admin view: 'all' / 'admin' returns data across all companies
-    if (companyId !== 'all' && companyId !== 'admin') {
-      query = query.eq('company_id', companyId);
+    const buildQuery = () => {
+      let query = db
+        .from('ppe_products')
+        .select('*');
+
+      // Admin view: 'all' / 'admin' returns data across all companies
+      if (companyId !== 'all' && companyId !== 'admin') {
+        query = query.eq('company_id', companyId);
+      }
+
+      // Companies share product names; the id keeps each row on exactly one page.
+      return query.order('name').order('id');
+    };
+
+    // Supabase caps each response at 1000 rows (PostgREST max-rows),
+    // so fetch in pages until we reach `limit` or run out of rows.
+    const PAGE_SIZE = 1000;
+    const rows: unknown[] = [];
+    for (let offset = 0; offset < limit; offset += PAGE_SIZE) {
+      const end = Math.min(offset + PAGE_SIZE, limit) - 1;
+      const { data, error } = await buildQuery().range(offset, end);
+      if (error) throw error;
+      rows.push(...data);
+      if (data.length < end - offset + 1) break;
     }
 
-    const { data, error } = await query.order('name');
-
-    if (error) throw error;
-
-    return NextResponse.json({ data });
+    return NextResponse.json({ data: rows });
   } catch (error) {
     console.error('Error fetching products:', error);
     return NextResponse.json(

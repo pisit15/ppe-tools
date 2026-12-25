@@ -85,8 +85,8 @@ export default function OrderCalculationPage() {
     try {
       const { start, end } = orderDateRange(endMonth);
       const [prodRes, stockRes, txRes, setRes, remRes] = await Promise.all([
-        fetch(`/api/ppe/products?company_id=${companyId}`).then(r => r.json()),
-        fetch(`/api/ppe/stock?company_id=${companyId}`).then(r => r.json()),
+        fetch(`/api/ppe/products?company_id=${companyId}&limit=20000`).then(r => r.json()),
+        fetch(`/api/ppe/stock?company_id=${companyId}&limit=20000`).then(r => r.json()),
         fetch(`/api/ppe/transactions?company_id=${companyId}&limit=20000&start_date=${start}&end_date=${end}`).then(r => r.json()),
         fetch(`/api/ppe/order-settings?company_id=${companyId}`).then(r => r.json()),
         fetch(`/api/ppe/order-remarks?company_id=${companyId}&period=${endMonth}`).then(r => r.json()),
