@@ -1,103 +1,107 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { ChevronDown, HeartPulse, ShieldCheck, Users } from 'lucide-react';
-import type { FaEvent } from '@/lib/first-aid/types';
-import { WATCH_DAYS, WATCH_RULES, healthWatch, type WatchPerson } from '@/lib/first-aid/health-watch';
-import { Spinner, VIZ, fmtInt, thaiDate, useFa } from '../../_components/fa';
+import Link from 'next/link';
+import { useState } from 'react';
+import { healthShort, type HealthGroupId } from '@/lib/first-aid/health';
+import { CLUSTER_PEOPLE, WATCH_DAYS, WATCH_RULES, daysOf, type HealthWatch } from '@/lib/first-aid/health-watch';
+import type { Visit } from '@/lib/first-aid/visits';
+import { VIZ, addDays, fmtInt, thaiDate } from '../../_components/fa';
+import { Cells, LeftCard, TONE, card, columns, fine, labelled, plainButton, rule } from './look';
+import { dayMonth } from './matrix';
 
-const card = 'bg-white rounded-xl border border-gray-100 shadow-sm print:break-inside-avoid print:border-gray-300 print:shadow-none';
-const exact = { printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } as const;
-const RULE_TEXT = WATCH_RULES.map(r => `${r.visits} ครั้งใน ${r.days} วัน`).join(' หรือ ');
-const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / 86400000);
+const RULE_TEXT = WATCH_RULES.map(r => `${r.visits} วันใน ${r.days} วัน`).join(' หรือ ');
+const WARM = '#C2620C';
+const PAIRS = 6;
 
 /**
- * People who come for medicine often — the only report that names anyone. For whoever looks after the cabinet, so they
- * can ask how the person is; every point of the company is counted together, whichever point is chosen above.
+ * People who come for medicine often — the only part of the report that names anyone. For whoever looks after the
+ * cabinet, so they can ask how the person is. Every point of the company is counted together, whichever point is
+ * chosen above, and there is nothing to export or print here on purpose.
  */
-export function WatchTab({ events }: { events: FaEvent[] | null }) {
-  const { state } = useFa();
-  const [open, setOpen] = useState('');
-  const watch = useMemo(() => (state && events ? healthWatch(events, [...state.items, ...state.archivedItems], state.asOf) : null), [events, state]);
-  if (!state) return null;
-  if (!watch) return <Spinner />;
-  const listed = watch.people.filter(p => p.level === 'watch'); const near = watch.people.filter(p => p.level === 'near');
-  const total = watch.namedTickets + watch.unnamedTickets;
-  return (
-    <div className="space-y-4" style={exact}>
-      <section className="rounded-xl border px-4 py-3 text-sm" style={{ borderColor: `${VIZ.primary}55`, background: `${VIZ.primary}0D` }}>
-        <div className="flex items-start gap-2.5"><ShieldCheck size={18} className="mt-0.5 shrink-0" style={{ color: VIZ.primary }} />
-          <div><b className="text-gray-900">ข้อมูลสุขภาพรายบุคคล — ใช้เพื่อดูแลสุขภาพเท่านั้น</b>
-            <p className="mt-0.5 text-gray-700">ใช้สอบถามอาการและแนะนำให้พบแพทย์ ไม่ใช้ประเมินผลงานหรือการลา · ไม่ส่งต่อรายชื่อนี้ออกนอกผู้ดูแลยาของบริษัท · หน้าภาพรวมทุกบริษัทและสรุปรายเดือนไม่มีรายชื่อ</p></div></div>
-      </section>
+export function WatchTab({ watch, registered }: { watch: HealthWatch; /** folded names in the employee register */ registered: Set<string> }) {
+  const [chosen, setChosen] = useState('');
+  const often = watch.people.filter(p => p.level === 'watch'); const near = watch.people.filter(p => p.level === 'near');
+  const people = [...often, ...near].map(p => ({ id: `p:${p.key}`, ...p }));
+  const clusters = watch.clusters.map(c => ({ id: `c:${c.department}:${c.group}`, ...c }));
+  const pairs = watch.similar.map(names => ({ id: `s:${names.map(n => n.key).join(':')}`, names }));
+  const ids = [...people.map(p => p.id), ...clusters.map(c => c.id), ...pairs.map(p => p.id)];
+  // What needs a look is opened by itself: the person who came most often, else the first department.
+  const current = ids.includes(chosen) ? chosen : (often.length ? `p:${often[0].key}` : clusters[0]?.id) || '';
+  const person = people.find(p => p.id === current); const cluster = clusters.find(c => c.id === current); const pair = pairs.find(p => p.id === current);
+  const shown = person?.visits || cluster?.visits || pair?.names.flatMap(n => n.visits).sort((a, b) => a.date.localeCompare(b.date)) || [];
 
-      <section className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-2 sm:gap-3">
-        <Tile icon={<HeartPulse size={18} />} tone={listed.length ? VIZ.secondary : VIZ.positive} label="เข้าเกณฑ์ติดตาม" value={listed.length} unit="คน" note={RULE_TEXT} />
-        <Tile icon={<Users size={18} />} tone={VIZ.primary} label="ใกล้ถึงเกณฑ์" value={near.length} unit="คน" note="ขาดอีก 1–2 ครั้ง" />
-        <Tile tone={VIZ.lightText} label="ใบจ่ายยาเพราะอาการเจ็บป่วย" value={total} unit="ใบ" note={`${thaiDate(watch.from, { short: true })} – ${thaiDate(watch.to, { short: true })} (${WATCH_DAYS} วัน)`} />
-        <Tile tone={watch.unnamedTickets ? VIZ.secondary : VIZ.lightText} label="ไม่ระบุตัวผู้รับยา" value={watch.unnamedTickets} unit="ใบ" note={watch.unnamedTickets ? 'ติดตามรายคนไม่ได้' : 'ระบุตัวครบทุกใบ'} />
-      </section>
+  const at = (date: string) => ((Date.parse(date) - Date.parse(watch.from)) / 86400000 + 0.5) / WATCH_DAYS * 100;
+  const recent = (WATCH_RULES[0].days / WATCH_DAYS) * 100;
+  const firsts = Array.from({ length: WATCH_DAYS }, (_, i) => addDays(watch.from, i)).filter(d => d.endsWith('-01'));
+  const track = (visits: Visit[], fill: string) => (
+    <span aria-hidden="true" className="relative block min-h-[34px] max-sm:mx-1.5 max-sm:mb-2">
+      <span className="absolute inset-y-0 right-0 bg-[#4E79A7]/[.09]" style={{ width: `${recent}%` }} /><span className="absolute inset-x-0 top-1/2 h-px bg-[#D5DAE0]" />
+      {daysOf(visits).map(d => <i key={d} title={thaiDate(d)} className="absolute top-1/2 h-[11px] w-[11px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-white" style={{ left: `${at(d)}%`, background: fill }} />)}
+    </span>);
+  const line = (id: string, label: string, sub: string, numbers: { n: number; width: string; warm: boolean }[], visits: Visit[], fill: string) => (
+    <button key={id} type="button" aria-pressed={current === id} onClick={() => setChosen(id)} className={`${labelled} min-h-[54px] w-full border-t text-left hover:bg-[#F1F4F7] ${rule}`} style={{ background: current === id ? TONE.picked : undefined }}>
+      <span className="flex min-w-0 items-center py-1.5 pl-2 pr-3"><span className="flex min-w-0 flex-1 flex-col"><strong className="truncate" title={label}>{label}</strong><span className={`truncate ${fine}`}>{sub}</span></span>
+        {numbers.map((x, i) => <strong key={i} className="text-center text-lg" style={{ width: x.width, color: x.warm ? TONE.warn : TONE.soft }}>{fmtInt(x.n)}</strong>)}</span>
+      {track(visits, fill)}
+    </button>);
+  const heading = (label: string, right: [string, string][], top = false) => (
+    <div className={`${labelled} ${fine}`}><div className="flex items-end whitespace-nowrap pb-1 pl-2 pr-3"><span className="flex-1">{label}</span>{right.map(([t, width]) => <span key={t} className="text-center" style={{ width }}>{t}</span>)}</div>
+      {top ? <div className="relative h-[22px] max-sm:hidden"><span className="absolute right-0 top-0 text-center" style={{ width: `${recent}%` }}>{WATCH_RULES[0].days} วันล่าสุด</span></div> : <div className="max-sm:hidden" />}</div>);
+  const nobody = watch.unnamed > 0 && watch.named === 0;
 
-      <section className={card}>
-        <div className="px-4 py-3 border-b border-gray-100">
-          <h3 className="font-semibold text-gray-900">ผู้ที่ควรสอบถามอาการ <span className="text-sm font-normal text-gray-500">· {fmtInt(listed.length)} คน</span></h3>
-          <p className="text-xs text-gray-600">เบิกยาเพราะอาการเจ็บป่วยตั้งแต่ {RULE_TEXT} · 1 ครั้ง = 1 วันที่มาเบิก (หลายใบในวันเดียวนับครั้งเดียว) · ไม่นับการเติมกล่องยา หน้ากาก หรือวัสดุ · นับรวมทุกจุดของบริษัท</p>
-        </div>
-        {listed.length === 0 ? <p className="px-4 py-10 text-center text-sm text-gray-600">ไม่มีผู้ที่เข้าเกณฑ์ในช่วง {WATCH_DAYS} วันที่ผ่านมา</p>
-          : <ul className="divide-y divide-gray-100">{listed.map(p => <PersonRow key={p.key} p={p} today={watch.to} open={open === p.key} toggle={() => setOpen(k => (k === p.key ? '' : p.key))} />)}</ul>}
-      </section>
+  const tally = new Map<HealthGroupId, Set<string>>(); for (const v of shown) tally.set(v.group, (tally.get(v.group) || new Set()).add(v.date));
+  const complaints = [...tally].map(([id, days]) => ({ id, days: days.size })).sort((a, b) => b.days - a.days); const repeated = person ? complaints.filter(c => c.days >= 3) : [];
+  const advice = person ? (repeated.length ? `${repeated.map(c => healthShort(c.id)).join(' และ ')} ซ้ำหลายครั้ง ควรถามว่าเป็นต่อเนื่องหรือไม่ และแนะนำให้พบแพทย์` : 'ควรถามว่าอาการเป็นอย่างไร และแนะนำให้พบแพทย์ถ้ายังไม่ดีขึ้น')
+    : cluster ? 'อาจมาจากลักษณะงานหรือสภาพแวดล้อม ควรดูที่หน้างาน ไม่ใช่ที่ตัวบุคคล'
+      : 'ถ้าเป็นคนเดียวกัน ครั้งต่อไปให้เลือกชื่อจากทะเบียนพนักงานตอนจ่ายยา ระบบจะนับรวมเป็นคนเดียว ใบเก่าแก้ชื่อไม่ได้ จึงยังนับแยกเป็น 2 คน';
 
-      {near.length > 0 && (
-        <section className={card}>
-          <div className="px-4 py-3 border-b border-gray-100"><h3 className="font-semibold text-gray-900">ใกล้ถึงเกณฑ์ <span className="text-sm font-normal text-gray-500">· {fmtInt(near.length)} คน</span></h3><p className="text-xs text-gray-600">ยังไม่ต้องทำอะไร — ถ้ามาเบิกอีก 1–2 ครั้งจะขึ้นรายการด้านบน</p></div>
-          <ul className="divide-y divide-gray-100">{near.map(p => <PersonRow key={p.key} p={p} today={watch.to} open={open === p.key} toggle={() => setOpen(k => (k === p.key ? '' : p.key))} />)}</ul>
+  return (<>
+    <p className="rounded-xl border border-[#C9D7E6] bg-[#F0F5FA] px-3.5 py-2.5 text-[#27466B]"><strong>หน้านี้มีชื่อคน</strong> ใช้สอบถามอาการและแนะนำให้พบแพทย์เท่านั้น ไม่ใช้ประเมินผลงานหรือการลา ไม่ส่งต่อ จึงไม่มีปุ่มส่งออก</p>
+    <div className={shown.length ? columns : ''}>
+      <LeftCard label={`ภาพรวม ${WATCH_DAYS} วัน`} sticky={shown.length > 0} className={`${card} [--lab:252px]`}>{/* names need the wide label column on every screen */}
+        <Cells cells={[
+          { key: 'often', label: 'มาบ่อยเกินเกณฑ์', value: fmtInt(often.length), unit: 'คน', sub: RULE_TEXT, tone: often.length ? TONE.warn : TONE.faint },
+          { key: 'near', label: 'ใกล้ถึงเกณฑ์', value: fmtInt(near.length), unit: 'คน', sub: 'ขาดอีก 1–2 วัน', tone: near.length ? TONE.ink : TONE.faint },
+          { key: 'same', label: 'ป่วยอาการเดียวกันในแผนก', value: fmtInt(clusters.length), unit: 'เรื่อง', sub: `${CLUSTER_PEOPLE} คนขึ้นไปใน ${WATCH_RULES[0].days} วัน`, tone: clusters.length ? TONE.warn : TONE.faint },
+          { key: 'unnamed', label: 'ใบที่ไม่มีชื่อ', value: fmtInt(watch.unnamed), unit: 'ครั้ง', sub: watch.unnamed ? 'ติดตามรายคนไม่ได้' : 'ระบุชื่อครบทุกครั้ง', tone: watch.unnamed ? TONE.ink : TONE.faint },
+        ]} first="minmax(0, 1fr)" />
+        {!people.length && !clusters.length && (
+          <div className="flex flex-col items-center gap-3 px-4 py-9 text-center text-[#4B5563]">
+            <span>{nobody ? `ยังดูรายคนไม่ได้ เพราะ ${fmtInt(watch.unnamed)} ครั้งใน ${WATCH_DAYS} วันนี้ไม่มีชื่อผู้เบิก` : 'ไม่มีคนที่มาบ่อยเกินเกณฑ์ และไม่มีแผนกที่ป่วยพร้อมกันหลายคน'}</span>
+            {nobody && <Link href="/first-aid/settings" className={plainButton}>ตั้งให้ต้องระบุชื่อผู้เบิก</Link>}
+          </div>)}
+        {([['มาบ่อยเกินเกณฑ์', often, WARM], ['ใกล้ถึงเกณฑ์', near, VIZ.primary]] as const).map(([label, list, fill], i) => list.length > 0 && (
+          <div key={label} className="px-4 pb-2.5 pt-3.5">
+            {heading(label, WATCH_RULES.map(r => [`${r.days} วัน`, '46px'] as [string, string]), i === 0 || !often.length)}
+            {list.map(p => line(`p:${p.key}`, p.name, p.department || 'ไม่ระบุแผนก', p.counts.map(n => ({ n, width: '46px', warm: p.level === 'watch' })), p.visits, fill))}
+          </div>))}
+        {clusters.length > 0 && (
+          <div className="px-4 pb-2.5 pt-1.5">
+            {heading('อาการเดียวกันในแผนก', [['คน', '92px']], !people.length)}
+            {clusters.map(c => line(c.id, healthShort(c.group), c.department, [{ n: c.people, width: '92px', warm: true }], c.visits, WARM))}
+          </div>)}
+        {people.length + clusters.length > 0 && <div className={`${labelled} px-4 pb-3`}><div className="max-sm:hidden" /><div aria-hidden="true" className="relative h-[18px] text-[11.5px] text-[#5B6470] max-sm:mx-1.5">{firsts.map(d => <span key={d} className="absolute whitespace-nowrap" style={{ left: `${at(d) - 50 / WATCH_DAYS}%` }}>{dayMonth(d)}</span>)}</div></div>}
+        {pairs.length > 0 && (
+          <div className={`border-t px-4 py-2.5 ${rule}`}>
+            <p>ชื่อคล้ายกัน {fmtInt(pairs.length)} คู่ ต่างกัน 1 ตัวอักษร อาจเป็นคนเดียวกัน</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">{pairs.slice(0, PAIRS).map(p => <button key={p.id} type="button" aria-pressed={current === p.id} onClick={() => setChosen(p.id)} className={`${plainButton} h-auto! min-h-9 whitespace-normal! py-1.5 text-left max-sm:min-h-11`} style={{ background: current === p.id ? TONE.picked : undefined }}>{p.names.map(n => n.name).join(' กับ ')}</button>)}{pairs.length > PAIRS && <span className={`self-center ${fine}`}>และอีก {fmtInt(pairs.length - PAIRS)} คู่</span>}</div>
+          </div>)}
+        <p className={`border-t px-4 pb-3 pt-2.5 ${rule} ${fine}`}>1 จุด = 1 วันที่มาเบิกเพราะเจ็บป่วยหรือมีแผล · แถบสี = {WATCH_RULES[0].days} วันล่าสุด · คนเดียวกันนับครั้งเดียว แม้พิมพ์แผนก เว้นวรรค หรือคำนำหน้าต่างกัน · นับรวมทุกจุดของบริษัท · เกณฑ์นี้ใช้เริ่มสอบถาม ไม่ใช่การวินิจฉัย</p>
+      </LeftCard>
+
+      {shown.length > 0 && (
+        <section aria-label="รายละเอียด" className={card}>
+          <div className={`flex flex-col gap-2 border-b px-4 pb-3.5 pt-3 ${rule}`}>
+            <div><h2 className="text-[17px] font-bold leading-[26px]">{person ? person.name : cluster ? healthShort(cluster.group) : 'ชื่อคล้ายกัน'}</h2>
+              <span className="text-[13px] text-[#5B6470]">{person ? [person.department, `มา ${fmtInt(person.counts[0])} วันใน ${WATCH_RULES[0].days} วัน`, `${fmtInt(person.counts[1])} วันใน ${WATCH_RULES[1].days} วัน`].filter(Boolean).join(' · ') : cluster ? `${cluster.department} · ${fmtInt(cluster.people)} คนใน ${WATCH_RULES[0].days} วัน` : 'ต่างกัน 1 ตัวอักษร'}</span></div>
+            {pair ? <ul className="flex flex-col gap-1">{pair.names.map(n => <li key={n.key}><strong>{n.name}</strong> <span className="text-[13px] text-[#5B6470]">{[n.department, `${fmtInt(n.visits.length)} ครั้ง`, registered.has(n.key) ? 'ตรงกับทะเบียนพนักงาน' : 'ไม่พบในทะเบียนพนักงาน'].filter(Boolean).join(' · ')}</span></li>)}</ul>
+              : <div className="flex flex-wrap gap-1.5">{complaints.map(c => { const hot = repeated.includes(c); return <span key={c.id} className="rounded-full px-2.5 py-[3px] text-[13px]" style={{ background: hot ? '#FCE8D2' : '#EEF1F4', color: hot ? '#7A420C' : TONE.ink }}>{healthShort(c.id)} <strong>{fmtInt(c.days)}</strong> วัน</span>; })}</div>}
+            <p>{advice}</p>
+          </div>
+          <ul className="px-4 pb-2 pt-1">{[...shown].reverse().map((v, i) => (
+            <li key={v.id} className={`grid grid-cols-[54px_minmax(0,1fr)] gap-x-2.5 py-2 ${i ? 'border-t border-[#EEF0F3]' : ''}`}><strong className="text-[13.5px]">{dayMonth(v.date)}</strong>
+              <span className="flex min-w-0 flex-col"><span>{healthShort(v.group)}{v.source === 'medicine' && v.pile !== 'supply' && <span className={fine}> (ดูจากยา)</span>}{!person && <span className="text-[#4B5563]"> · {v.name || 'ไม่ระบุชื่อ'}</span>}</span><span className="text-[13px] text-[#5B6470]">{v.lines.map(l => l.name).join(', ')}</span></span></li>))}</ul>
         </section>)}
-
-      {watch.clusters.length > 0 && (
-        <section className={`${card} p-4`}>
-          <h3 className="font-semibold text-gray-900">อาการเดียวกันหลายคนในแผนกเดียว · {WATCH_RULES[0].days} วัน</h3>
-          <p className="text-xs text-gray-600">ตั้งแต่ 3 คนขึ้นไป — อาจมาจากลักษณะงานหรือสภาพแวดล้อม ควรดูที่หน้างาน ไม่ใช่ที่ตัวบุคคล · แสดงเป็นจำนวน ไม่มีชื่อ</p>
-          <ul className="mt-2 divide-y divide-gray-100 text-sm">{watch.clusters.map(c => (
-            <li key={`${c.department}-${c.group}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span><b className="text-gray-900">{c.department}</b> <span className="text-gray-600">· {c.group}</span></span><span className="tabular-nums text-gray-700">{fmtInt(c.people)} คน · {fmtInt(c.visits)} ครั้ง</span></li>))}</ul>
-        </section>)}
-
-      <p className="text-xs text-gray-500">เกณฑ์นี้เป็นจุดเริ่มต้นสำหรับการสอบถาม ไม่ใช่การวินิจฉัย · ข้อมูลที่นำเข้าจาก Excel และใบที่ผู้รับยาเป็น “ไม่ระบุ” ไม่มีชื่อ จึงไม่อยู่ในรายการ · ผู้ที่หยิบเองผ่าน QR โดยพิมพ์ชื่อเอง (ไม่ได้เลือกจากทะเบียนพนักงาน) อาจถูกนับแยกเป็นหลายคน</p>
     </div>
-  );
-}
-
-function Tile({ icon, tone, label, value, unit, note }: { icon?: React.ReactNode; tone: string; label: string; value: number; unit: string; note: string }) {
-  return (
-    <div className="rounded-xl border border-gray-100 bg-white px-4 py-3 shadow-sm print:border-gray-300 print:shadow-none">
-      <div className="flex items-center gap-2 text-xs text-gray-600">{icon && <span className="inline-flex h-7 w-7 items-center justify-center rounded-full" style={{ background: `${tone}1F`, color: tone }}>{icon}</span>}{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: value ? (tone === VIZ.lightText ? VIZ.text : tone) : VIZ.muted }}>{fmtInt(value)} <span className="text-xs font-normal text-gray-500">{unit}</span></div>
-      <div className="text-xs text-gray-600">{note}</div>
-    </div>
-  );
-}
-
-function PersonRow({ p, today, open, toggle }: { p: WatchPerson; today: string; open: boolean; toggle: () => void }) {
-  const tone = p.level === 'watch' ? VIZ.secondary : VIZ.primary;
-  const end = dayNumber(today); const repeat = p.groups[0] && p.groups[0].visits >= 3 ? p.groups[0] : null;
-  return (
-    <li className="print:break-inside-avoid">
-      <button type="button" onClick={toggle} aria-expanded={open} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 text-left hover:bg-gray-50/70 lg:grid-cols-[minmax(0,240px)_auto_minmax(0,1fr)_minmax(0,200px)_auto]" style={{ boxShadow: `inset 3px 0 0 ${tone}` }}>
-        <span className="min-w-0"><b className="block truncate text-gray-900">{p.name || '—'}</b><span className="block truncate text-xs text-gray-500">{[p.code, p.department].filter(Boolean).join(' · ') || 'ไม่ระบุแผนก'}</span></span>
-        <span className="flex items-center gap-3 whitespace-nowrap">{WATCH_RULES.map((r, i) => { const met = p.counts[i] >= r.visits; return (
-          <span key={r.days} className="text-center"><span className="block text-lg font-semibold leading-none tabular-nums" style={{ color: met ? '#9A5410' : VIZ.text }}>{fmtInt(p.counts[i])}</span><span className="block text-[11px] text-gray-500">ใน {r.days} วัน</span></span>); })}</span>
-        <span className="col-span-2 flex min-w-0 flex-wrap gap-1 lg:col-span-1">{p.groups.slice(0, 3).map(g => <span key={g.id} className="rounded-full px-2 py-0.5 text-xs" style={{ background: repeat?.id === g.id ? `${VIZ.secondary}22` : '#F3F4F6', color: repeat?.id === g.id ? '#9A5410' : VIZ.text }}>{g.label} <b className="tabular-nums">{fmtInt(g.visits)}</b></span>)}</span>
-        {/* The long window as a line: one dot per visit, today at the right. */}
-        <span className="relative col-span-2 block h-5 lg:col-span-1" aria-hidden="true"><span className="absolute inset-x-0 top-1/2 h-px bg-gray-200" /><span className="absolute top-0 h-full w-px bg-gray-300" style={{ left: `${(1 - WATCH_RULES[0].days / WATCH_DAYS) * 100}%` }} />
-          {p.visits.map(v => <span key={v.date} className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white" style={{ left: `${Math.max(0, Math.min(100, (1 - (end - dayNumber(v.date)) / (WATCH_DAYS - 1)) * 100))}%`, background: tone }} />)}</span>
-        <span className="col-start-2 row-start-1 flex items-center gap-2 justify-self-end whitespace-nowrap text-xs text-gray-600 lg:col-start-auto lg:row-start-auto"><span className="hidden sm:inline">ล่าสุด {thaiDate(p.lastVisit, { short: true })}</span><ChevronDown size={16} className={`text-gray-400 transition print:hidden ${open ? 'rotate-180' : ''}`} /></span>
-      </button>
-      {open && (
-        <div className="border-t border-gray-100 bg-gray-50/60 px-4 py-3 text-sm">
-          {repeat && <p className="mb-2 text-xs" style={{ color: '#9A5410' }}>อาการ “{repeat.label}” ซ้ำ {fmtInt(repeat.visits)} ครั้งใน {WATCH_DAYS} วัน — ควรถามว่าเป็นต่อเนื่องหรือไม่ และแนะนำให้พบแพทย์</p>}
-          <table className="w-full text-sm"><thead><tr className="text-xs text-gray-500"><th className="py-1 pr-3 text-left font-medium">วันที่</th><th className="py-1 pr-3 text-left font-medium">อาการ</th><th className="py-1 text-left font-medium">ยาที่เบิก</th></tr></thead>
-            <tbody>{p.visits.map(v => <tr key={v.date} className="border-t border-gray-100 align-top"><td className="py-1 pr-3 whitespace-nowrap text-gray-700">{thaiDate(v.date, { short: true })}</td><td className="py-1 pr-3 text-gray-900">{v.groups.map(g => g.label).join(', ')}</td><td className="py-1 text-gray-600">{v.items.join(', ')}</td></tr>)}</tbody></table>
-          {p.items.length > 0 && <p className="mt-2 text-xs text-gray-600">ยาที่เบิกบ่อย: {p.items.map(i => `${i.name} ${fmtInt(i.visits)} ครั้ง`).join(' · ')}</p>}
-        </div>)}
-    </li>
-  );
+  </>);
 }

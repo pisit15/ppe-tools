@@ -43,7 +43,7 @@ function CountPage() {
         return <>
           <div className="inline-flex overflow-hidden rounded-lg border border-gray-300" role="tablist" aria-label="วิธีรับเข้า">{tab('single', 'ทีละรายการ')}{tab('table', 'ทั้งตาราง')}</div>
           {view === 'table' ? <BulkReceive key={loc.id} locationId={loc.id} onDone={msg => setToast({ type: 'success', msg })} /> : <Receive locationId={loc.id} presetItem={params.get('item')} onDone={msg => setToast({ type: 'success', msg })} />}
-          <p className="text-xs text-gray-500">บันทึกรับเข้าผิด (จำนวน ล็อต หรือวันหมดอายุ) → ยกเลิกรายการนั้นได้ภายใน {VOID_WINDOW_DAYS} วันที่ <Link href="/first-aid/report?tab=history" className="underline">รายงาน → ประวัติทุกรายการ</Link> แล้วลงรับเข้าใหม่</p>
+          <p className="text-xs text-gray-500">บันทึกรับเข้าผิด (จำนวน ล็อต หรือวันหมดอายุ) → ยกเลิกรายการนั้นได้ภายใน {VOID_WINDOW_DAYS} วันที่ <Link href="/first-aid/report?tab=stock&list=moves" className="underline">รายงาน → สต๊อก → ของเข้า–ออก</Link> แล้วลงรับเข้าใหม่</p>
         </>;
       })()}
       {mode === 'transfer' && <Transfer onDone={msg => setToast({ type: 'success', msg })} />}

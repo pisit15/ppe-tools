@@ -110,7 +110,7 @@ export default function DispensePage() {
             </tbody></table></div>)}
         <div className="flex flex-wrap justify-between gap-2 px-4 py-2 text-xs text-gray-500 border-t border-gray-100">
           <span>{dayLog.length > 6 && <button type="button" className="underline mr-3" onClick={() => setShowAll(s => !s)}>{showAll ? 'ย่อ' : `แสดงทั้งหมด ${dayLog.length} รายการ`}</button>}บันทึกผิด → กด “ยกเลิก” ท้ายรายการ (ภายใน {VOID_WINDOW_DAYS} วัน) ยอดจะกลับเข้าสต๊อก · เกินกว่านั้นแก้ยอดที่หน้า ตรวจนับ</span>
-          <Link href="/first-aid/report" className="underline" style={{ color: FA_GREEN }}>ดูตารางทั้งเดือน →</Link>
+          <Link href="/first-aid/report?tab=use" className="underline" style={{ color: FA_GREEN }}>ดูทั้งเดือน →</Link>
         </div>
       </section>
       <VoidTicketModal events={voidDoc ? dayLog.filter(e => e.documentId === voidDoc) : null} onClose={() => setVoidDoc('')} onDone={msg => { setToast({ type: 'success', msg }); void loadLog(); }} />

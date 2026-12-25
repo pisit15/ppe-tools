@@ -54,7 +54,7 @@ export default function OverviewPage() {
   return <Overview data={data} loading={loading} stamp={stamp} error={error} reload={() => void load()} open={open} />;
 }
 
-const CACHE_KEY = 'fa.overview.v3';
+const CACHE_KEY = 'fa.overview.v4'; // v4: counted in visits, by the report's rules
 function readCache(): { at: number; data: FaOverview } | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -91,9 +91,9 @@ function Overview({ data, loading, stamp, error, reload, open }: { data: FaOverv
     return [...map.values()].sort((a, b) => (rank === 'month' ? b.inMonth - a.inMonth : 0) || b.count - a.count);
   }, [companies, at, rank]);
   const meds = useMemo(() => {
-    const map = new Map<string, { name: string; lines: number; inMonth: number; companies: Set<string> }>();
-    for (const c of companies) for (const x of c.meds) { const key = x.name.trim().toLocaleLowerCase(); const v = map.get(key) || { name: x.name, lines: 0, inMonth: 0, companies: new Set<string>() }; v.lines += x.lines; v.inMonth += x.byMonth[at] || 0; v.companies.add(c.short); map.set(key, v); }
-    return [...map.values()].sort((a, b) => (rank === 'month' ? b.inMonth - a.inMonth : 0) || b.lines - a.lines).slice(0, 8);
+    const map = new Map<string, { name: string; count: number; inMonth: number; companies: Set<string> }>();
+    for (const c of companies) for (const x of c.meds) { const key = x.name.trim().toLocaleLowerCase(); const v = map.get(key) || { name: x.name, count: 0, inMonth: 0, companies: new Set<string>() }; v.count += x.count; v.inMonth += x.byMonth[at] || 0; v.companies.add(c.short); map.set(key, v); }
+    return [...map.values()].sort((a, b) => (rank === 'month' ? b.inMonth - a.inMonth : 0) || b.count - a.count).slice(0, 8);
   }, [companies, at, rank]);
   const refill = companies.flatMap(c => c.refill.map(r => ({ ...r, company: c }))).sort((a, b) => Number(b.out) - Number(a.out) || (a.balance - a.min) - (b.balance - b.min));
   const points = sum(companies.map(c => c.points)); const counted = sum(companies.map(c => c.countedThisMonth));
@@ -138,8 +138,8 @@ function Overview({ data, loading, stamp, error, reload, open }: { data: FaOverv
           </div>
         </section>
         <section className="-mt-12 grid grid-cols-2 gap-2 px-2 sm:-mt-14 sm:grid-cols-3 sm:gap-3 sm:px-4 xl:grid-cols-6 print:-mt-10 print:grid-cols-6 print:gap-2 print:px-3">
-          <Kpi icon={Users} tag={short} label="ผู้รับยา" value={now.people} compare={versus(before?.peopleToDay || 0, before?.people || 0)} unit={now.tickets > now.identified ? `คน · ไม่ระบุตัว ${fmtInt(now.tickets - now.identified)} ใบ` : 'คน (ไม่นับซ้ำ)'} color={VIZ.primary} />
-          <Kpi icon={ClipboardList} tag={short} label="ใบจ่ายยา" value={now.tickets} compare={versus(before?.ticketsToDay || 0, before?.tickets || 0)} unit={now.selfService ? `หยิบเองผ่าน QR ${fmtInt(now.selfService)} ใบ` : 'ใบ'} color={VIZ.primary} />
+          <Kpi icon={Users} tag={short} label="ผู้รับยา" value={now.people} compare={versus(before?.peopleToDay || 0, before?.people || 0)} unit={now.tickets > now.identified ? `คน · ไม่ระบุชื่อ ${fmtInt(now.tickets - now.identified)} ครั้ง` : 'คน (ไม่นับซ้ำ)'} color={VIZ.primary} />
+          <Kpi icon={ClipboardList} tag={short} label="มาเบิกยา" value={now.tickets} compare={versus(before?.ticketsToDay || 0, before?.tickets || 0)} unit={now.selfService ? `ครั้ง · หยิบเองผ่าน QR ${fmtInt(now.selfService)}` : 'ครั้ง'} color={VIZ.primary} />
           <Kpi icon={Building2} tag={short} label="บริษัทที่มีการจ่ายยา" value={activeCount} of={companies.length} unit="บริษัท" color={FA_GREEN} meter={share(activeCount, companies.length)} />
           <Kpi icon={PackageOpen} tag="วันนี้" label="ยาที่ต้องเติม" value={toRefill} unit={out ? `หมดแล้ว ${fmtInt(out)} รายการ` : `ตั้งขั้นต่ำแล้ว ${fmtInt(withMin)} จาก ${fmtInt(items)}`} color={VIZ.secondary} alert={out > 0} alertColor={VIZ.accent} />
           <Kpi icon={CalendarX2} tag="วันนี้" label="ล็อตหมดอายุค้างในตู้" value={expired} unit={`จะหมดใน 90 วัน ${fmtInt(near)} ล็อต`} color={VIZ.accent} alert={expired > 0} alertColor={VIZ.accent} />
@@ -159,24 +159,24 @@ function Overview({ data, loading, stamp, error, reload, open }: { data: FaOverv
             <div className="min-w-0">
               <h2 className={h}>การจ่ายยา 12 เดือน</h2>
               <div className={`${sub} mt-1 flex flex-wrap items-center gap-x-4 gap-y-1`}>
-                <span className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-3 rounded-sm" style={{ background: VIZ.primary }} />ใบจ่ายยา</span>
+                <span className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-3 rounded-sm" style={{ background: VIZ.primary }} />มาเบิก (ครั้ง)</span>
                 {group.some(g => g.imported > 0) && <span className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-3 rounded-sm" style={{ background: `repeating-linear-gradient(135deg, ${VIZ.primary}77 0 2px, ${VIZ.primary}22 2px 4px)` }} />นำเข้าจาก Excel (ไม่ระบุตัวผู้รับยา)</span>}
                 <span className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-full border-2 bg-white" style={{ borderColor: VIZ.secondary }} />ผู้รับยา (คน)</span>
               </div>
             </div>
-            <div className="shrink-0 text-right"><div className="text-2xl font-semibold leading-none tabular-nums" style={{ color: VIZ.primary }}>{fmtInt(sum(group.map(g => g.tickets)))}</div><div className={sub}>ใบ ใน 12 เดือน</div></div>
+            <div className="shrink-0 text-right"><div className="text-2xl font-semibold leading-none tabular-nums" style={{ color: VIZ.primary }}>{fmtInt(sum(group.map(g => g.tickets)))}</div><div className={sub}>ครั้ง ใน 12 เดือน</div></div>
           </div>
           <Trend rows={group} selected={at} onPick={setAt} partialDay={dayN} />
           <p className={`${sub} mt-1 print:hidden`}>แตะแท่งเพื่อดูตัวเลขของเดือนนั้นทั้งหน้า</p>
         </section>
         <section className={`${card} lg:col-span-4 print:order-2 print:col-span-4`}>
           <h2 className={h}>อาการที่พบบ่อย</h2>
-          <p className={sub}>นับเป็นรายการเบิก · จากอาการที่ผู้เบิกเลือก หรืออนุมานจากยา</p>
+          <p className={sub}>นับเป็นครั้งที่มาเบิก · จากอาการที่ผู้เบิกบอก ถ้าไม่ได้บอกดูจากยา</p>
           <Bars rows={health.slice(0, 8).map(x => ({ label: x.label, value: x.count, part: x.inMonth }))} partLabel={short.split(' ')[0]} rank={rank} onRank={setRank} empty="ยังไม่มีการจ่ายยา" />
         </section>
 
         <section className={`${card} lg:col-span-10 print:order-3 print:col-span-6`}>
-          <h2 className={h}>ใบจ่ายยารายเดือน · แยกบริษัท</h2>
+          <h2 className={h}>จำนวนครั้งที่มาเบิกรายเดือน · แยกบริษัท</h2>
           <p className={`${sub} mb-2`}>สีเข้ม = จ่ายมาก · ช่องว่าง = ไม่มีการจ่ายยาในเดือนนั้น (อาจยังไม่เริ่มใช้ระบบ)</p>
           <ScrollEnd><Heatmap companies={companies} months={months} at={at} onPick={setAt} /></ScrollEnd>
         </section>
@@ -185,8 +185,8 @@ function Overview({ data, loading, stamp, error, reload, open }: { data: FaOverv
 
         <section className={`${card} lg:col-span-5 print:order-4 print:col-span-4`}>
           <h2 className={h}>ยาที่จ่ายมากที่สุด</h2>
-          <p className={sub}>นับเป็นจำนวนครั้งที่จ่าย · รวมทุกบริษัท</p>
-          <Bars rows={meds.map(x => ({ label: x.name, value: x.lines, part: x.inMonth, note: [...x.companies].slice(0, 3).join(', ') + (x.companies.size > 3 ? ` +${x.companies.size - 3}` : '') }))} partLabel={short.split(' ')[0]} rank={rank} onRank={setRank} empty="ยังไม่มีการจ่ายยา" />
+          <p className={sub}>นับเป็นครั้งที่มาเบิก · รวมทุกบริษัท</p>
+          <Bars rows={meds.map(x => ({ label: x.name, value: x.count, part: x.inMonth, note: [...x.companies].slice(0, 3).join(', ') + (x.companies.size > 3 ? ` +${x.companies.size - 3}` : '') }))} partLabel={short.split(' ')[0]} rank={rank} onRank={setRank} empty="ยังไม่มีการจ่ายยา" />
         </section>
         <section className={`${card} flex flex-col lg:col-span-5 print:order-6 print:col-span-10`}>
           <h2 className={h}>ยาที่ต้องเติม · ทุกบริษัท</h2>
@@ -243,7 +243,7 @@ function Attention({ companies, today, open }: { companies: FaOverviewCompany[];
     { key: 'out', level: 'urgent', label: 'ยาหมด', hint: 'สั่งและรับเข้า', page: '/first-aid', chips: pick(c => c.out, n => `${fmtInt(n)} รายการ`) },
     { key: 'low', level: 'todo', label: 'ยาต่ำกว่าขั้นต่ำ', hint: 'เติมให้ถึงขั้นต่ำ', page: '/first-aid', chips: pick(c => c.low, n => `${fmtInt(n)} รายการ`) },
     { key: 'reports', level: 'todo', label: 'ปัญหาที่ผู้ใช้แจ้ง ยังไม่ปิด', hint: 'ตรวจและปิดเรื่อง', page: '/first-aid', chips: pick(c => c.openReports, n => `${fmtInt(n)} เรื่อง`) },
-    { key: 'near', level: 'todo', label: 'ยาจะหมดอายุใน 90 วัน', hint: 'ใช้ก่อนหรือเตรียมสั่งทดแทน', page: '/first-aid/report', chips: pick(c => c.nearLots, n => `${fmtInt(n)} ล็อต`) },
+    { key: 'near', level: 'todo', label: 'ยาจะหมดอายุใน 90 วัน', hint: 'ใช้ก่อนหรือเตรียมสั่งทดแทน', page: '/first-aid/report?tab=stock', chips: pick(c => c.nearLots, n => `${fmtInt(n)} ล็อต`) },
     { key: 'pending', level: 'todo', label: 'ล็อตที่ยังไม่ใส่วันหมดอายุ', hint: 'จ่ายไม่ได้จนกว่าจะใส่วันหมดอายุ', page: '/first-aid', chips: pick(c => c.pendingLots, n => `${fmtInt(n)} ล็อต`) },
     { key: 'count', level: 'todo', label: `ยังไม่ตรวจนับ ${today}`, hint: 'ตรวจนับเดือนละครั้ง', page: '/first-aid/count', chips: pick(c => (c.stocked > 0 ? c.points - c.countedThisMonth : 0), n => `${fmtInt(n)} จุด`) },
     { key: 'min', level: 'setup', label: 'ยังไม่ตั้งขั้นต่ำ', hint: 'ระบบจึงเตือนยาใกล้หมดไม่ได้', page: '/first-aid', chips: pick(c => (c.stocked > 0 && c.withMin === 0 ? c.items : 0), n => `0 / ${fmtInt(n)} รายการ`) },
@@ -328,10 +328,10 @@ function CompanyCard({ c, at, past, dayN, prevShort, open }: { c: FaOverviewComp
 
       <div className="mt-3 flex items-baseline gap-1.5 print:mt-2">
         <span className="text-3xl font-semibold leading-none tabular-nums print:text-2xl" style={{ color: tickets ? VIZ.primary : VIZ.muted }}>{fmtInt(tickets)}</span>
-        <span className="text-xs text-gray-600">ใบจ่ายยา{m && tickets > 0 && m.identified > 0 ? ` · ${fmtInt(m.people)} คน` : ''}</span>
-        {p && <span className="ml-auto whitespace-nowrap text-xs tabular-nums text-gray-500" title={like ? `ทั้งเดือน ${prevShort} ${fmtInt(p.tickets)} ใบ` : undefined}>{like ? `1–${dayN} ${prevShort} ${fmtInt(p.ticketsToDay)}` : `เดือนก่อน ${fmtInt(p.tickets)}`}</span>}
+        <span className="text-xs text-gray-600">ครั้งที่มาเบิก{m && tickets > 0 && m.identified > 0 ? ` · ${fmtInt(m.people)} คน` : ''}</span>
+        {p && <span className="ml-auto whitespace-nowrap text-xs tabular-nums text-gray-500" title={like ? `ทั้งเดือน ${prevShort} ${fmtInt(p.tickets)} ครั้ง` : undefined}>{like ? `1–${dayN} ${prevShort} ${fmtInt(p.ticketsToDay)}` : `เดือนก่อน ${fmtInt(p.tickets)}`}</span>}
       </div>
-      <div className="mt-1 text-xs text-gray-500">{m?.selfService ? `หยิบเองผ่าน QR ${fmtInt(m.selfService)} ใบ · ` : ''}{c.lastIssue ? `จ่ายล่าสุด ${thaiDate(c.lastIssue)}` : 'ยังไม่เคยจ่ายยา'}</div>
+      <div className="mt-1 text-xs text-gray-500">{m?.selfService ? `หยิบเองผ่าน QR ${fmtInt(m.selfService)} ครั้ง · ` : ''}{c.lastIssue ? `จ่ายล่าสุด ${thaiDate(c.lastIssue)}` : 'ยังไม่เคยจ่ายยา'}</div>
 
       <ol className="mt-3 grid grid-cols-4 border-t border-gray-100 pt-3 print:mt-2 print:pt-2" aria-label="ความพร้อม">
         {steps.map((s, i) => { const done = s.ratio >= 0.8; const some = s.ratio > 0; const lineOn = i > 0 && steps[i - 1].ratio >= 0.8 && some; return (
@@ -364,7 +364,7 @@ function Heatmap({ companies, months, at, onPick }: { companies: FaOverviewCompa
       <tbody>{rows.map(c => (
         <tr key={c.id}><td className="truncate whitespace-nowrap pr-2 font-medium text-gray-700">{c.short}</td>
           {months.map((month, i) => { const v = c.months[i]?.tickets || 0; const a = v ? 0.16 + 0.84 * (v / max) : 0; return (
-            <td key={month} title={`${c.short} · ${thaiPeriod(month)} · ${fmtInt(v)} ใบ`} className="h-7 rounded text-center tabular-nums print:h-5" style={{ background: v ? `rgba(78,121,167,${a.toFixed(2)})` : '#F6F7F8', color: a > 0.55 ? '#fff' : VIZ.text, boxShadow: i === at ? `inset 0 0 0 1.5px ${VIZ.primary}66` : undefined }}>{v || ''}</td>); })}
+            <td key={month} title={`${c.short} · ${thaiPeriod(month)} · ${fmtInt(v)} ครั้ง`} className="h-7 rounded text-center tabular-nums print:h-5" style={{ background: v ? `rgba(78,121,167,${a.toFixed(2)})` : '#F6F7F8', color: a > 0.55 ? '#fff' : VIZ.text, boxShadow: i === at ? `inset 0 0 0 1.5px ${VIZ.primary}66` : undefined }}>{v || ''}</td>); })}
           <td className="pl-2 text-right font-semibold tabular-nums">{fmtInt(sum(c.months.map(m => m.tickets)))}</td>
         </tr>))}</tbody>
     </table>

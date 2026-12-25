@@ -1,10 +1,10 @@
 /**
- * "What are people coming for?" — every dispense line is put in one illness group.
+ * "What are people coming for?" — every medicine handed out is put in one illness group.
  * The reason the person chose (or typed) wins; without one the group is inferred from the medicine.
- * Pure functions: used by the report tab, the Excel export and the tests.
+ * Pure functions. How the lines of a ticket add up to one visit is decided in visits.ts.
  */
 import { cleanGeneric } from './browse';
-import type { FaEvent, FaItem } from './types';
+import type { FaItem } from './types';
 
 /** Reason chips on the dispense ticket and the QR page (stored as the first part of the note). */
 export const DISPENSE_REASONS = ['ปวดหัว / ไข้', 'ปวดท้อง / ท้องเสีย', 'คลื่นไส้', 'แพ้ / คัน', 'ปวดเมื่อย', 'บาดแผล', 'หยิบให้เพื่อน', 'เติมกล่องประจำทีม'] as const;
@@ -13,23 +13,24 @@ export type HealthGroupId = 'fever' | 'muscle' | 'allergy' | 'cold' | 'stomach' 
 /** 'chip' = picked a reason button · 'note' = typed a symptom · 'medicine' = inferred from what was taken. */
 export type HealthSource = 'chip' | 'note' | 'medicine';
 
-/** Display order. `illness: false` rows (restocking a team box, masks, gloves, envelopes) are reported apart. */
-export const HEALTH_GROUPS: { id: HealthGroupId; label: string; illness: boolean }[] = [
-  { id: 'fever', label: 'ปวดหัว / ไข้ / ปวดทั่วไป', illness: true },
-  { id: 'muscle', label: 'ปวดกล้ามเนื้อ / เคล็ด', illness: true },
-  { id: 'allergy', label: 'แพ้ / คัน / ผื่น', illness: true },
-  { id: 'cold', label: 'ไอ / เจ็บคอ / หวัด', illness: true },
-  { id: 'stomach', label: 'ท้องอืด / ปวดท้อง / กรดไหลย้อน', illness: true },
-  { id: 'diarrhea', label: 'ท้องเสีย', illness: true },
-  { id: 'nausea', label: 'เวียนหัว / คลื่นไส้', illness: true },
-  { id: 'wound', label: 'แผล / ทำแผล', illness: true },
-  { id: 'burn', label: 'ไฟไหม้ / น้ำร้อนลวก', illness: true },
-  { id: 'eye', label: 'ตา', illness: true },
-  { id: 'mouth', label: 'แผลในปาก / ร้อนใน', illness: true },
-  { id: 'other', label: 'อื่น ๆ / จัดกลุ่มไม่ได้', illness: true },
-  { id: 'none', label: 'ไม่ใช่การเจ็บป่วย (เติมกล่อง หน้ากาก ถุงมือ วัสดุ)', illness: false },
+/** Display order. `label` spells the group out (Excel); `short` is what the pages show. `illness: false` (restocking a team box, masks, gloves, envelopes) is reported apart. */
+export const HEALTH_GROUPS: { id: HealthGroupId; label: string; short: string; illness: boolean }[] = [
+  { id: 'fever', label: 'ปวดหัว / ไข้ / ปวดทั่วไป', short: 'ปวดหัว / ไข้', illness: true },
+  { id: 'muscle', label: 'ปวดกล้ามเนื้อ / เคล็ด', short: 'ปวดกล้ามเนื้อ / เคล็ด', illness: true },
+  { id: 'allergy', label: 'แพ้ / คัน / ผื่น', short: 'แพ้ / คัน / ผื่น', illness: true },
+  { id: 'cold', label: 'ไอ / เจ็บคอ / หวัด', short: 'ไอ / เจ็บคอ / หวัด', illness: true },
+  { id: 'stomach', label: 'ท้องอืด / ปวดท้อง / กรดไหลย้อน', short: 'ปวดท้อง / ท้องอืด', illness: true },
+  { id: 'diarrhea', label: 'ท้องเสีย', short: 'ท้องเสีย', illness: true },
+  { id: 'nausea', label: 'เวียนหัว / คลื่นไส้', short: 'เวียนหัว / คลื่นไส้', illness: true },
+  { id: 'wound', label: 'แผล / ทำแผล', short: 'แผล / ทำแผล', illness: true },
+  { id: 'burn', label: 'ไฟไหม้ / น้ำร้อนลวก', short: 'ไฟไหม้ / น้ำร้อนลวก', illness: true },
+  { id: 'eye', label: 'ตา', short: 'ตา', illness: true },
+  { id: 'mouth', label: 'แผลในปาก / ร้อนใน', short: 'แผลในปาก / ร้อนใน', illness: true },
+  { id: 'other', label: 'อื่น ๆ / จัดกลุ่มไม่ได้', short: 'อื่น ๆ / จัดกลุ่มไม่ได้', illness: true },
+  { id: 'none', label: 'ไม่ใช่การเจ็บป่วย (เติมกล่อง หน้ากาก ถุงมือ วัสดุ)', short: 'ของใช้ / เติมกล่อง', illness: false },
 ];
 export const healthLabel = (id: HealthGroupId) => HEALTH_GROUPS.find(g => g.id === id)?.label || id;
+export const healthShort = (id: HealthGroupId) => HEALTH_GROUPS.find(g => g.id === id)?.short || id;
 
 /** Some registers type "แ" as two "เ"; fold them so "ยาเเก้เเพ้" reads as "ยาแก้แพ้". */
 export const foldThai = (s: string) => s.replace(/เเ/g, 'แ');
@@ -102,32 +103,5 @@ export function classifyDispense(note: string, item: Pick<FaItem, 'name' | 'gene
   return { group: inferred, source: 'medicine', reason };
 }
 
-export type HealthRow = {
-  id: string; documentId: string; date: string; month: string; datePrecision: 'day' | 'month';
-  locationId: string; location: string; department: string;
-  group: HealthGroupId; source: HealthSource; reason: string;
-  itemId: string; item: string; category: string; quantity: number; unit: string;
-  channel: 'staff' | 'self_service' | 'legacy';
-};
-
-/** One row per dispense line (a medicine handed out once). No names: department is the finest personal detail kept. */
-export function healthRows(events: FaEvent[], items: FaItem[], locations: { id: string; name: string }[]): HealthRow[] {
-  const itemById = new Map(items.map(i => [i.id, i])); const locById = new Map(locations.map(l => [l.id, l.name]));
-  const rows: HealthRow[] = [];
-  for (const e of events) {
-    if (e.kind !== 'issue' || e.usage === 'open') continue;
-    const item = itemById.get(e.itemId);
-    const channel = e.recordingMode === 'legacy' ? 'legacy' : e.recordingMode === 'self_service' ? 'self_service' : 'staff';
-    const { group, source, reason } = classifyDispense(e.note, item, channel === 'legacy');
-    rows.push({
-      id: e.id, documentId: e.documentId, date: e.date, month: e.date.slice(0, 7), datePrecision: e.datePrecision,
-      locationId: e.locationId, location: locById.get(e.locationId) || '', department: ((e.recipientPerson || e.requester)?.department || '').trim(),
-      group, source, reason, itemId: e.itemId, item: item?.name || '(รายการที่ถูกลบ)', category: item?.category || '',
-      quantity: e.quantity, unit: e.usage === 'use' || item?.dispenseMode === 'shared' ? 'ครั้ง' : item?.unit || '', channel,
-    });
-  }
-  return rows;
-}
-
 export const SOURCE_LABEL: Record<HealthSource, string> = { chip: 'ผู้เบิกเลือกอาการ', note: 'ผู้เบิกพิมพ์อาการ', medicine: 'อนุมานจากยาที่เบิก' };
-export const CHANNEL_LABEL: Record<HealthRow['channel'], string> = { staff: 'เจ้าหน้าที่บันทึก', self_service: 'หยิบเอง (QR)', legacy: 'นำเข้าจาก Excel เดิม' };
+export const CHANNEL_LABEL: Record<'staff' | 'self_service' | 'legacy', string> = { staff: 'เจ้าหน้าที่บันทึก', self_service: 'หยิบเอง (QR)', legacy: 'นำเข้าจาก Excel เดิม' };

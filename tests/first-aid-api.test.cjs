@@ -669,7 +669,7 @@ test('admin overview: every company with a point, counts only and no names, refu
   assert.deepEqual(view.companies.map(c => c.id), ['aab', 'amt']);
   const amt = view.companies.find(c => c.id === 'amt');
   const now = amt.months[11];
-  assert.deepEqual([now.tickets, now.people, now.lines], [1, 1, 1]);
+  assert.deepEqual([now.tickets, now.people], [1, 1]);
   // the same days of the month, for comparing an unfinished month; each table is read once for every company together
   assert.deepEqual([now.ticketsToDay, now.peopleToDay, now.monthOnly], [1, 1, 0]);
   assert.equal(db.calls.filter(call => call.table === 'fa_items').length, 1);
@@ -677,35 +677,145 @@ test('admin overview: every company with a point, counts only and no names, refu
   assert.equal(JSON.stringify(view).includes('Test Collector'), false);
 });
 
-test('report counting rules: tickets, distinct people, same days of the month, and when people come', () => {
-  const stats = load('src/lib/first-aid/report-stats.ts');
-  const ev = (doc, date, who, extra = {}) => ({ id: randomUUID(), documentId: doc, date, datePrecision: 'day', kind: 'issue', itemId: ids.item, locationId: ids.location, quantity: 1, usage: 'stock', allocations: [],
-    requester: who ? { id: who, name: who, department: 'ผลิต' } : null, recipientPerson: null, recipient: '', onBehalf: false, note: '', recordedBy: { id: 'x', name: 'x', identityMethod: 'authenticated_session' }, recordingMode: 'staff', recordedAt: `${date}T02:30:00Z`, voided: null, ...extra });
+test('admin overview and the company report count the same records to the same numbers', async () => {
+  const visits = load('src/lib/first-aid/visits.ts');
+  const today = validation.bangkokDate(); const month = today.slice(0, 7);
+  db.tables.fa_items.push({ id: ids.movement, company_id: 'amt', name: 'Paracetamol', category: 'ยา', unit: 'เม็ด', min: 0, track_expiry: true, active: false });
+  db.tables.fa_documents = []; db.tables.fa_movements = [];
+  const ticket = (name, department, lines, extra = {}) => {
+    const id = randomUUID(); const created_at = new Date().toISOString();
+    db.tables.fa_documents.push({ id, company_id: 'amt', kind: 'issue', location_id: ids.location, date: today, actor_key: 'staff:1', recording_mode: 'staff', requester: name ? { name, department } : null, note: 'ปวดหัว / ไข้', voided_at: null, created_at, ...extra });
+    for (const line of lines) db.tables.fa_movements.push({ id: randomUUID(), company_id: 'amt', document_id: id, item_id: ids.movement, location_id: ids.location, quantity: 1, usage: 'stock', created_at, ...line });
+  };
+  ticket('สมชาย ใจดี', 'ผลิต', [{}, { item_id: ids.item }]); // one visit, two medicines
+  ticket('นายสมชาย  ใจดี', 'จป.', [{}], { recording_mode: 'self_service' }); // the same person, written differently
+  ticket('สมหญิง ใจดี', 'ผลิต', [{ usage: 'open' }]); // a new bottle, for a headache → a visit
+  ticket('สมหญิง ใจดี', 'ผลิต', [{ usage: 'open' }], { note: '' }); // a new bottle and nothing else → stock work
+  ticket('', '', [{}], { note: '' });
+  ticket('ยกเลิก แล้ว', 'ผลิต', [{}], { voided_at: new Date().toISOString() });
+  const amt = (await server.loadFirstAidOverview(request('overview', null, { admin: true }))).companies.find(c => c.id === 'amt');
+  const state = await server.loadFirstAidState('amt', actor());
+  const history = await server.loadFirstAidHistory(request(`history?company_id=amt&from=${month}-01&to=${today}&voided=1`));
+  assert.equal(history.first, today); // where the company's records start
+  const report = visits.countVisits(visits.visitsOf(history.events, [...state.items, ...state.archivedItems]).visits);
+  const now = amt.months[11];
+  assert.deepEqual([report.visits, report.people, report.unnamed, report.selfService], [4, 2, 1, 1]);
+  assert.deepEqual([now.tickets, now.people, now.tickets - now.identified, now.selfService], [4, 2, 1, 1]);
+  assert.deepEqual(amt.health.map(h => [h.group, h.count, h.byMonth[11]]), [['fever', 4, 4]]);
+  assert.deepEqual(amt.meds.map(m => [m.name, m.count]), [['Paracetamol', 4], ['Gauze', 1]]);
+  assert.equal(amt.lastIssue, today);
+});
+
+test('admin overview and the stock tab of the report agree on what the stock needs', async () => {
+  const { stockTodo, todoCount } = load('src/lib/first-aid/stock-todo.ts');
+  const today = validation.bangkokDate(); const inDays = n => new Date(Date.parse(`${today}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+  const item = (name, extra = {}) => { const id = randomUUID(); db.tables.fa_items.push({ id, company_id: 'amt', name, category: 'ยา', unit: 'เม็ด', min: 0, track_expiry: true, active: true, ...extra }); return id; };
+  const lot = (item_id, quantity, expiry, location_id = ids.location) => db.tables.fa_lots.push({ id: randomUUID(), company_id: 'amt', item_id, location_id, code: `L${db.tables.fa_lots.length}`, expiry, quantity });
+  const second = randomUUID(); db.tables.fa_locations.push({ id: second, company_id: 'amt', name: 'AMT second point', type: 'กระเป๋าพยาบาล', issue_mode: 'staff', active: true, public_token_hash: null });
+  const para = item('Paracetamol', { min: 20 }); db.tables.fa_location_items.push({ id: randomUUID(), company_id: 'amt', item_id: para, location_id: ids.location, min: 20 });
+  lot(para, 5, inDays(-1)); lot(para, 10, inDays(30)); lot(para, 4, inDays(90), second); // one expired, two inside 90 days, below its minimum
+  const syrup = item('Syrup'); lot(syrup, 0, inDays(200)); // used up
+  const mask = item('Mask'); lot(mask, 3, null); // no date yet: cannot be dispensed
+  const splint = item('Splint', { track_expiry: false }); lot(splint, 2, null); // needs no date
+  item('Never stocked'); item('Removed', { active: false });
+  db.tables.fa_inspections = [{ id: randomUUID(), company_id: 'amt', location_id: ids.location, date: today, ok: true, issues: '', inspector: 'x' }];
+  const amt = (await server.loadFirstAidOverview(request('overview', null, { admin: true }))).companies.find(c => c.id === 'amt');
+  const state = await server.loadFirstAidState('amt', actor()); const todo = stockTodo(state);
+  assert.deepEqual([todo.expired.length, todo.soon.length, todo.undated.length, todo.withMin, todo.items, todo.points.length, todo.uncounted.map(p => p.id)], [1, 2, 1, 2, 6, 2, [second]]);
+  assert.deepEqual([amt.expiredLots, amt.nearLots, amt.pendingLots, amt.withMin, amt.items, amt.points, amt.points - amt.countedThisMonth], [1, 2, 1, 2, 6, 2, 1]);
+  assert.deepEqual(todo.refill.map(r => [r.item.name, r.st.key]).sort(), amt.refill.map(r => [r.name, r.out ? 'out' : 'low']).sort());
+  assert.equal(todo.refill.length, amt.low + amt.out);
+  // One point only counts what stands there, and a past month asks for that month's stock take.
+  assert.deepEqual([stockTodo(state, second).soon.length, stockTodo(state, second).uncounted.length, stockTodo(state, ids.location).uncounted.length, stockTodo(state, ids.location, '2020-01').uncounted.length], [1, 1, 0, 1]);
+  assert.equal(todoCount(todo), 5); // expired, undated, soon, refill, count
+});
+
+test('history comes in pages of 1,000 tickets, so a busy year is not cut short', async () => {
+  db.tables.fa_documents = Array.from({ length: 1500 }, (_, i) => ({ id: randomUUID(), company_id: 'amt', kind: 'issue', location_id: ids.location, date: '2026-11-02', actor_key: 'staff:1', recording_mode: 'staff', requester: null, note: '', voided_at: null, created_at: `2026-11-02T0${i % 10}:00:00Z` }));
+  db.tables.fa_movements = db.tables.fa_documents.map(d => ({ id: randomUUID(), company_id: 'amt', document_id: d.id, item_id: ids.item, location_id: ids.location, quantity: 1, usage: 'stock' }));
+  const history = await server.loadFirstAidHistory(request('history?company_id=amt&from=2026-11-01&to=2026-11-30'));
+  assert.deepEqual([history.events.length, new Set(history.events.map(e => e.documentId)).size, history.truncated], [1500, 1500, false]);
+});
+
+test('report counting rules: one ticket is one visit, one name is one person, what a visit counts as', () => {
+  const rules = load('src/lib/first-aid/visits.ts');
+  const para = { id: ids.item, name: 'Paracetamol', generic: '', description: '', category: 'ยา', unit: 'เม็ด', dispenseMode: 'unit' };
+  const make = (name, unit = 'ชิ้น', extra = {}) => ({ id: randomUUID(), name, generic: '', description: '', category: 'ยา', unit, dispenseMode: 'unit', ...extra });
+  const mask = make('หน้ากากอนามัย'); const gauze = make('ผ้าก๊อซ'); const silver = make('Silverderm cream', 'หลอด'); const ors = make('ORS', 'ซอง'); const balm = make('ยาหม่อง', 'ขวด', { dispenseMode: 'shared' }); const oldPara = make('paracetamol ', 'เม็ด');
+  const items = [para, mask, gauze, silver, ors, balm, oldPara];
+  const ev = (doc, date, who, extra = {}) => ({ id: randomUUID(), documentId: doc, date, datePrecision: 'day', kind: 'issue', itemId: para.id, locationId: ids.location, quantity: 1, usage: 'stock', allocations: [],
+    requester: who ? { id: null, name: who, department: 'ผลิต' } : null, recipientPerson: null, recipient: '', onBehalf: false, note: '', recordedBy: { id: 'x', name: 'x', identityMethod: 'authenticated_session' }, recordingMode: 'staff', recordedAt: `${date}T02:30:00Z`, voided: null, ...extra });
+
+  // one name is one person: title, spacing, letter case, department and register code do not matter; nobody is nobody
+  const key = (name, extra = {}) => rules.personKey({ name, department: '', ...extra });
+  for (const same of ['สมชาย ใจดี', 'นายสมชาย ใจดี', 'นาย สมชาย  ใจดี', ' สมชายใจดี', 'คุณสมชาย ใจดี', 'สมชาย\u200b ใจดี']) assert.equal(key(same), 'สมชายใจดี', same);
+  assert.equal(key('น.ส.สมหญิง ใจดี'), key('นางสาวสมหญิง ใจดี')); assert.equal(key('Mr. John Doe'), key('JOHN DOE')); assert.equal(key('สมชาย ใจดี', { code: 'E1' }), key('สมชาย ใจดี'));
+  for (const name of ['นายิกา ใจดี', 'คุณากร ใจดี', 'Mrinal Sen', 'Missy']) assert.equal(key(name), name.replace(' ', '').toLowerCase(), `${name} only starts like a title`);
+  assert.deepEqual([key('ไม่ระบุ'), key(''), rules.personKey(null), key('', { code: 'E1' })], ['', '', '', '#e1']);
+
   const month = [
-    ev('d1', '2026-11-03', 'a'), ev('d1', '2026-11-03', 'a'),            // one ticket, two medicines
-    ev('d2', '2026-11-05', 'a'), ev('d3', '2026-11-20', 'a'),            // the same person again: three tickets in all
-    ev('d4', '2026-11-21', 'b', { recordingMode: 'self_service' }),
-    ev('d5', '2026-11-22', null),                                         // names nobody
-    ev('d6', '2026-11-22', 'ไม่ระบุ'),                                    // the anonymous placeholder is nobody too
-    ev('d7', '2026-11-23', 'c', { voided: { at: 'x', by: 'x', reason: 'x' } }),
-    ev('d8', '2026-11-24', 'c', { kind: 'receive' }),
+    ev('d1', '2026-11-03', 'สมชาย ใจดี'), ev('d1', '2026-11-03', 'สมชาย ใจดี', { itemId: gauze.id }),  // one ticket, two medicines
+    ev('d2', '2026-11-05', 'นายสมชาย ใจดี', { requester: { name: 'นายสมชาย ใจดี', department: 'จป.' } }), // the same person, another department
+    ev('d3', '2026-11-21', 'สมหญิง ใจดี', { recordingMode: 'self_service', itemId: mask.id }),
+    ev('d4', '2026-11-22', null), ev('d5', '2026-11-22', 'ไม่ระบุ'),                                     // two visits that name nobody
+    ev('d6', '2026-11-23', 'ใครสักคน', { voided: { at: 'x', by: 'x', reason: 'x' } }), ev('d7', '2026-11-24', 'ใครสักคน', { kind: 'receive' }),
+    ev('d8', '2026-11-25', 'ผู้ดูแล', { itemId: balm.id, usage: 'open' }),                               // only opens a bottle: stock work
+    ev('d9', '2026-11-26', 'สมศรี ใจดี', { itemId: balm.id, usage: 'open', note: 'ปวดเมื่อย' }),          // opens a bottle for somebody in pain
+    ev('d10', '2026-11-27', 'สมศรี ใจดี', { itemId: balm.id, usage: 'open', note: 'ปวดเมื่อย' }), ev('d10', '2026-11-27', 'สมศรี ใจดี', { itemId: balm.id, usage: 'use', quantity: 2, note: 'ปวดเมื่อย' }),
   ];
-  assert.deepEqual(stats.headline(month), { tickets: 6, people: 2, unknown: 2, lines: 7, selfTickets: 1, repeat: 0 });
-  assert.equal(stats.headline([...month, ev('d10', '2026-11-25', 'a')]).repeat, 1); // a fourth ticket
-  // the first 5 days only: two tickets, one person
-  assert.deepEqual([stats.headline(stats.upToDay(month, 5)).tickets, stats.headline(stats.upToDay(month, 5)).people], [2, 1]);
-  assert.equal(stats.dayPrecise(month), true);
-  assert.equal(stats.dayPrecise([...month, ev('d9', '2026-11-01', null, { datePrecision: 'month', recordingMode: 'legacy' })]), false);
-  const series = stats.monthSeries([...month, ev('m1', '2026-10-01', null, { recordingMode: 'legacy' })], ['2026-10', '2026-11']);
-  assert.deepEqual(series.map(p => [p.tickets, p.identified, p.imported, p.people]), [[1, 0, 1, 0], [6, 4, 0, 2]]);
-  assert.equal(stats.dailyTickets(month, '2026-11', 30)[2], 1);
-  // 02:30 UTC is 09:30 in Bangkok; 3 Nov 2026 is a Tuesday. A ticket keyed in on a later day is not counted.
-  const pattern = stats.timePattern([ev('t1', '2026-11-03', 'a'), ev('t2', '2026-11-03', 'b', { recordedAt: '2026-11-05T02:30:00Z' }), ev('t3', '2026-11-03', null, { recordingMode: 'legacy' })]);
-  assert.deepEqual([pattern.counted, pattern.total, pattern.grid[1][2]], [1, 3, 1]);
+  const { visits, openings } = rules.visitsOf(month, items);
+  assert.deepEqual(rules.countVisits(visits), { visits: 7, people: 3, unnamed: 2, ill: 5, wound: 1, supply: 1, selfService: 1, imported: 0, monthOnly: 0 });
+  assert.deepEqual(openings.map(e => e.documentId), ['d8']);
+  const at = id => visits.find(v => v.id === id);
+  assert.deepEqual(at('d9').lines.map(l => [l.name, l.quantity, l.unit, l.opened]), [['ยาหม่อง', 1, 'ขวด', true]]);
+  assert.deepEqual(at('d10').lines.map(l => [l.name, l.quantity, l.unit, l.opened]), [['ยาหม่อง', 2, 'ครั้ง', true]], 'opened and used = taken once');
+  assert.deepEqual([at('d2').department, at('d5').department, at('d5').name], ['จป.', 'ผลิต', '']);
+  const split = rules.visitsOf([ev('s1', '2026-11-03', 'ก', { quantity: 2 }), ev('s1', '2026-11-03', 'ก', { quantity: 3 })], items).visits[0];
+  assert.deepEqual(split.lines.map(l => [l.name, l.quantity]), [['Paracetamol', 5]], 'the same medicine out of two lots');
+  // the first 5 days only: two visits, one person
+  assert.deepEqual([rules.countVisits(rules.upToDay(visits, 5)).visits, rules.countVisits(rules.upToDay(visits, 5)).people], [2, 1]);
+  // Excel rows dated to a whole month count, but never as "the first days"
+  const imported = rules.visitsOf([ev('m1', '2026-10-01', null, { recordingMode: 'legacy', datePrecision: 'month' })], items).visits;
+  assert.deepEqual([rules.countVisits(imported).imported, rules.countVisits(imported).monthOnly, rules.upToDay(imported, 31).length, imported[0].time], [1, 1, 0, '']);
+  // 02:30 UTC is 09:30 in Bangkok; a ticket keyed in on a later day has no hour
+  assert.deepEqual([at('d1').time, rules.visitsOf([ev('t2', '2026-11-03', 'ก', { recordedAt: '2026-11-05T02:30:00Z' })], items).visits[0].time], ['09:30', '']);
+
+  // several medicines on a ticket: the stated symptom, then the more specific complaint, whatever the order of the lines
+  const counts = (note, ...list) => [list, [...list].reverse()].map(order => rules.visitsOf(order.map(i => ev('x', '2026-11-03', 'ก', { itemId: i.id, note })), items).visits[0]).map(v => `${v.group}/${v.source}/${v.pile}`);
+  assert.deepEqual(counts('', para, gauze), Array(2).fill('wound/medicine/wound'));
+  assert.deepEqual(counts('', mask, para), Array(2).fill('fever/medicine/ill'));
+  assert.deepEqual(counts('บาดแผล', gauze, silver), Array(2).fill('burn/chip/wound'));
+  assert.deepEqual(counts('ปวดท้อง / ท้องเสีย', para, ors), Array(2).fill('diarrhea/chip/ill'));
+  assert.deepEqual(counts('เติมกล่องประจำทีม', para, gauze), Array(2).fill('none/chip/supply'));
+  // the same medicine entered twice in the register is one row
+  const keys = rules.visitsOf([ev('k1', '2026-11-03', 'ก'), ev('k2', '2026-11-04', 'ก', { itemId: oldPara.id })], items).visits.map(v => v.lines[0].key);
+  assert.equal(keys[0], keys[1]);
+
+  // names one letter apart are pointed out, not merged; short names are left alone
+  assert.deepEqual([rules.oneLetterApart('สมชายใจดี', 'สมชาญใจดี'), rules.oneLetterApart('สมชายใจดี', 'สมชายใจด'), rules.oneLetterApart('สมชายใจดี', 'สมหญิงใจดี'), rules.oneLetterApart('เอก', 'เอ')], [true, true, false, false]);
+  const pair = rules.visitsOf([ev('p1', '2026-11-03', 'สมชาย ใจดี'), ev('p2', '2026-11-04', 'สมชาญ ใจดี'), ev('p3', '2026-11-05', 'มานะ ขยัน')], items).visits;
+  assert.deepEqual([rules.countVisits(pair).people, rules.similarPeople(pair)], [3, [['สมชายใจดี', 'สมชาญใจดี']]]);
+});
+
+test('illness Excel: the pivots count visits, the same number as the page, and carry no names', async () => {
+  const rules = load('src/lib/first-aid/visits.ts'); const { HEALTH_GROUPS } = load('src/lib/first-aid/health.ts'); const { healthWorkbook } = load('src/lib/first-aid/report-export.ts');
+  const item = (name) => ({ id: randomUUID(), name, generic: '', description: '', category: 'ยา', unit: 'เม็ด', dispenseMode: 'unit' });
+  const para = item('Paracetamol'); const cpm = item('CPM'); const gauze = item('Gauze');
+  const ev = (doc, i, department) => ({ id: randomUUID(), documentId: doc, date: '2026-11-03', datePrecision: 'day', kind: 'issue', itemId: i.id, locationId: 'L1', quantity: 2, usage: 'stock', allocations: [], requester: { name: 'Somchai Collector', department }, recipientPerson: null, recipient: '', onBehalf: false, note: '', recordedBy: { id: 'u', name: 'Nurse Name' }, recordingMode: 'staff', recordedAt: '2026-11-03T02:00:00Z', voided: null });
+  const visits = rules.visitsOf([ev('a', para, 'ผลิต'), ev('a', cpm, 'ผลิต'), ev('b', para, 'ผลิต'), ev('c', gauze, 'Store')], [para, cpm, gauze]).visits;
+  const label = new Map(HEALTH_GROUPS.map(g => [g.id, g]));
+  const rows = rules.visitRows(visits, [{ id: 'L1', name: 'Cabinet 1' }]).map(r => ({ ...r, group: label.get(r.group).label, illness: label.get(r.group).illness, pile: rules.PILE_LABEL[r.pile] }));
+  assert.deepEqual([rows.length, rows.filter(r => r.counts).length], [4, 3]);
+  const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await healthWorkbook('amt', ['2026-10', '2026-11'], rows, HEALTH_GROUPS, Object.values(rules.PILE_LABEL), [], '', '2026-12-25'));
+  const table = name => { const out = []; wb.getWorksheet(name).eachRow((row, n) => { if (n > 3) out.push(row.values.slice(1, 5)); }); return out; };
+  assert.deepEqual(table('สรุปรายเดือน').map(r => [r[0], r[3]]), [['ปวดหัว / ไข้ / ปวดทั่วไป', 1], ['แพ้ / คัน / ผื่น', 1], ['แผล / ทำแผล', 1], ['รวม เจ็บป่วย', 2], ['รวม บาดแผล', 1], ['รวม ของใช้ / เติมกล่อง', 0], ['มาเบิกทั้งหมด', 3]]);
+  assert.equal(table('สรุปตามแผนก').length, 2);
+  assert.equal(/Somchai|Nurse/.test(JSON.stringify(rows)), false);
 });
 
 test('health watch: 4 visits in 30 days or 8 in 90, a day counts once, supplies and unnamed tickets are left out', () => {
-  const watch = load('src/lib/first-aid/health-watch.ts');
+  const watch = load('src/lib/first-aid/health-watch.ts'); const { visitsOf } = load('src/lib/first-aid/visits.ts');
   const item = { id: ids.item, name: 'Paracetamol 500 mg', generic: '', description: '', category: 'ยา', unit: 'เม็ด', dispenseMode: 'unit' };
   const mask = { id: randomUUID(), name: 'หน้ากากอนามัย', generic: '', description: '', category: 'เวชภัณฑ์', unit: 'ชิ้น', dispenseMode: 'unit' };
   const ev = (date, who, extra = {}) => ({ id: randomUUID(), documentId: randomUUID(), date, datePrecision: 'day', kind: 'issue', itemId: item.id, locationId: ids.location, quantity: 1, usage: 'stock', allocations: [],
@@ -725,13 +835,21 @@ test('health watch: 4 visits in 30 days or 8 in 90, a day counts once, supplies 
     // nobody named, a cancelled ticket, and one older than the window
     ev('2026-12-06', null), ev('2026-12-07', 'a', { voided: { at: 'x', by: 'x', reason: 'x' } }), ev('2026-09-01', 'a'),
   ];
-  const result = watch.healthWatch(events, [item, mask], today);
-  assert.deepEqual(result.people.map(p => [p.code, p.level, p.counts]), [['A', 'watch', [4, 4]], ['D', 'watch', [2, 8]], ['B', 'near', [3, 3]], ['C', 'near', [3, 3]]]);
+  const result = watch.healthWatch(visitsOf(events, [item, mask]).visits, today);
+  assert.deepEqual(result.people.map(p => [p.key, p.level, p.counts]), [['a', 'watch', [4, 4]], ['d', 'watch', [2, 8]], ['b', 'near', [3, 3]], ['c', 'near', [3, 3]]]);
   assert.equal(result.from, '2026-09-13');
-  assert.equal(result.unnamedTickets, 1);
-  assert.deepEqual([result.people[0].name, result.people[0].department, result.people[0].groups[0].visits, result.people[0].lastVisit], ['คุณ a', 'ผลิต', 4, '2026-12-10']);
-  // five people of one department with the same complaint inside 30 days → a cluster, as counts
-  assert.deepEqual(result.clusters.map(c => [c.department, c.people]), [['ผลิต', 5]]);
+  assert.equal(result.unnamed, 1);
+  assert.deepEqual([result.people[0].name, result.people[0].department, result.people[0].visits.length, result.people[0].visits.at(-1).date], ['คุณ a', 'ผลิต', 4, '2026-12-10']);
+  // five people of one department with the same complaint inside 30 days → a cluster
+  assert.deepEqual(result.clusters.map(c => [c.department, c.group, c.people]), [['ผลิต', 'fever', 5]]);
+  // visits without a department never form a cluster, and one name in two departments is still one person
+  const loose = ['สมชาย ใจดี', 'สมหญิง รักงาน', 'มานะ ขยัน'].map(name => ev('2026-12-08', 'x', { requester: { name, department: 'ไม่ระบุ' } }));
+  assert.equal(watch.healthWatch(visitsOf(loose, [item]).visits, today).clusters.length, 0);
+  const moved = ['2026-12-01', '2026-12-03', '2026-12-05', '2026-12-08'].map((d, i) => ev(d, 'x', { requester: { name: i % 2 ? 'สมชาย ใจดี' : 'นายสมชาย  ใจดี', department: i % 2 ? 'ผลิต' : 'จป.', code: i === 1 ? 'E1' : '' } }));
+  assert.deepEqual(watch.healthWatch(visitsOf(moved, [item]).visits, today).people.map(p => [p.level, p.counts, p.name, p.department]), [['watch', [4, 4], 'สมชาย ใจดี', 'ผลิต']]);
+  // two spellings one letter apart are shown side by side, still counted as two
+  const typo = [ev('2026-12-08', 'x', { requester: { name: 'สมชาย ใจดี', department: 'ผลิต' } }), ev('2026-12-09', 'x', { requester: { name: 'สมชาญ ใจดี', department: 'ผลิต' } })];
+  assert.deepEqual(watch.healthWatch(visitsOf(typo, [item]).visits, today).similar.map(pair => pair.map(p => [p.name, p.visits.length])), [[['สมชาย ใจดี', 1], ['สมชาญ ใจดี', 1]]]);
 });
 
 test('current QR: shown again without changing it, older links adopted only when they match, token never in any state', async () => {
@@ -840,15 +958,16 @@ test('illness report: stated reason first, medicine second, restocking and suppl
   assert.equal(health.classifyDispense('Excel Sep 2026 แถว 12 ไข้', para, true).source, 'medicine', 'imported notes are bookkeeping');
   // rows: dispenses only, department of the person treated, never a name
   const ev = (over) => ({ id: randomUUID(), documentId: randomUUID(), date: '2026-11-03', datePrecision: 'day', kind: 'issue', itemId: para.id, locationId: 'L1', quantity: 2, usage: 'stock', allocations: [], requester: { name: 'Somchai Collector', department: 'Store' }, recipientPerson: null, recipient: '', onBehalf: false, note: '', recordedBy: { id: 'u', name: 'Nurse Name', identityMethod: 'authenticated_session' }, recordingMode: 'staff', recordedAt: '', ...over });
-  const rows = health.healthRows([
+  const { visitsOf, visitRows } = load('src/lib/first-aid/visits.ts');
+  const rows = visitRows(visitsOf([
     ev({ note: 'ปวดหัว / ไข้' }),
     ev({ recipientPerson: { name: 'Patient Person', department: 'Production' }, onBehalf: true, recordingMode: 'self_service' }),
     ev({ kind: 'receive' }), ev({ usage: 'open' }),
     ev({ itemId: 'gone', recordingMode: 'legacy', datePrecision: 'month', requester: null }),
-  ], [para], [{ id: 'L1', name: 'Cabinet 1' }]);
+  ], [para]).visits, [{ id: 'L1', name: 'Cabinet 1' }]);
   assert.equal(rows.length, 3);
-  assert.deepEqual(rows.map(r => [r.group, r.source, r.department, r.channel]), [['fever', 'chip', 'Store', 'staff'], ['fever', 'medicine', 'Production', 'self_service'], ['other', 'medicine', '', 'legacy']]);
-  assert.equal(rows[0].month, '2026-11'); assert.equal(rows[0].location, 'Cabinet 1'); assert.equal(rows[0].unit, 'เม็ด');
+  const bySource = Object.fromEntries(rows.map(r => [r.channel, [r.group, r.source, r.department, r.location, r.unit, r.month, r.counts]]));
+  assert.deepEqual(bySource, { staff: ['fever', 'chip', 'Store', 'Cabinet 1', 'เม็ด', '2026-11', true], self_service: ['fever', 'medicine', 'Production', 'Cabinet 1', 'เม็ด', '2026-11', true], legacy: ['other', 'medicine', '', 'Cabinet 1', '', '2026-11', true] });
   assert.equal(/Somchai|Patient|Nurse/.test(JSON.stringify(rows)), false);
 });
 

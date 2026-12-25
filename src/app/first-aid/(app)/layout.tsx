@@ -99,7 +99,8 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
   const visibleLocations = state?.locations.filter(l => !l.isRegister) || [];
   const isPrint = pathname.startsWith('/first-aid/settings/poster');
   // The overview is about every company: no point picker, and the company picker opens that company instead of filtering.
-  const onOverview = pathname.startsWith(OVERVIEW.href);
+  const onOverview = pathname.startsWith(OVERVIEW.href); const onReport = pathname.startsWith('/first-aid/report');
+  const pickPoint = visibleLocations.length > 1 && !onOverview;
 
   return (
     <FaContext.Provider value={ctx}>
@@ -110,7 +111,7 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
           <div ref={topRow} className="max-w-[1360px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <Link href="/" title="กลับ EA SHE Tools" aria-label="กลับ EA SHE Tools" className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
-                <ArrowLeft size={16} aria-hidden="true" />{backLabel && <span>EA SHE Tools</span>}
+                <ArrowLeft size={16} aria-hidden="true" />{backLabel && <span className={onReport && pickPoint ? 'max-sm:hidden' : ''}>EA SHE Tools</span>}
               </Link>
               <Link href="/first-aid" className="flex items-center gap-2.5">
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white text-xl font-bold" style={{ background: FA_GREEN }} aria-hidden="true">+</span>
@@ -123,10 +124,11 @@ export default function FirstAidLayout({ children }: { children: React.ReactNode
                 return <Link key={href} href={href} aria-current={active ? 'page' : undefined} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${active ? 'text-white' : 'text-gray-600 hover:bg-gray-100'}`} style={active ? { background: FA_GREEN } : undefined}><Icon size={15} />{label}</Link>;
               })}
             </nav>
-            <div className="flex items-center gap-2 text-sm">
-              {visibleLocations.length > 1 && !onOverview && (
-                <label className="hidden sm:flex items-center">
-                  <select aria-label="เลือกจุดปฐมพยาบาล" title="เลือกจุดปฐมพยาบาล" value={scope} onChange={e => setScope(e.target.value)} className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 max-w-[180px]">
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              {/* On a phone the bar has no room for it on every page, but the report is always about the point chosen here. */}
+              {pickPoint && (
+                <label className={`min-w-[104px] items-center ${onReport ? 'flex' : 'hidden sm:flex'}`}>
+                  <select aria-label="เลือกจุดปฐมพยาบาล" title="เลือกจุดปฐมพยาบาล" value={scope} onChange={e => setScope(e.target.value)} className="w-full min-w-0 max-w-[180px] rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900">
                     <option value="all">ทุกจุด ({visibleLocations.length})</option>
                     {visibleLocations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
                   </select>

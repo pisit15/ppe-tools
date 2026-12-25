@@ -1,6 +1,6 @@
 'use client';
 
-/** Charts shared by the First Aid overview and report pages. Plain SVG and CSS — no chart library. */
+/** Charts of the all-companies overview. Plain SVG and CSS — no chart library. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { VIZ, fmtInt, thaiPeriod } from './fa';
@@ -8,8 +8,8 @@ import { VIZ, fmtInt, thaiPeriod } from './fa';
 /** Ranked lists: by the 12-month total or by the chosen month. */
 export type Rank = 'year' | 'month';
 
-/** Bars for tickets, dots for people, one axis: both count the same visits. Click a bar to choose the month. */
-export function Trend({ rows, selected = -1, onPick, partialDay = 0, unit = 'ใบ' }: { rows: { month: string; tickets: number; identified: number; imported: number; people: number }[]; selected?: number; onPick?: (i: number) => void; /** Day of the month the last bar runs to; 0 = the last month is complete. */ partialDay?: number; unit?: string }) {
+/** Bars for visits, dots for people, one axis: both count the same visits. Click a bar to choose the month. */
+export function Trend({ rows, selected = -1, onPick, partialDay = 0, unit = 'ครั้ง' }: { rows: { month: string; tickets: number; identified: number; imported: number; people: number }[]; selected?: number; onPick?: (i: number) => void; /** Day of the month the last bar runs to; 0 = the last month is complete. */ partialDay?: number; unit?: string }) {
   const W = 640, H = 300, L = 32, R = 8, T = 22, B = 36;
   const max = Math.max(4, ...rows.map(r => Math.max(r.tickets, r.people)));
   const step = Math.ceil(max / 4); const top = step * 4;
@@ -18,7 +18,7 @@ export function Trend({ rows, selected = -1, onPick, partialDay = 0, unit = 'ใ
   const [hover, setHover] = useState<number | null>(null);
   return (
     <ScrollEnd className="mt-2 min-w-0 flex-1">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[540px] print:min-w-0 print:max-h-[215px]" role="img" aria-label="กราฟใบจ่ายยาและผู้รับยา 12 เดือน">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[540px] print:min-w-0 print:max-h-[215px]" role="img" aria-label="กราฟจำนวนครั้งที่มาเบิกและผู้รับยา 12 เดือน">
         <defs><pattern id="fa-imported" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill={`${VIZ.primary}22`} /><rect width="2" height="5" fill={`${VIZ.primary}77`} /></pattern></defs>
         {[0, 1, 2, 3, 4].map(k => <g key={k}><line x1={L} x2={W - R} y1={y(k * step)} y2={y(k * step)} stroke={k ? VIZ.grid : VIZ.neutral} /><text x={L - 6} y={y(k * step) + 4} textAnchor="end" fontSize="11" fill={VIZ.lightText}>{k * step}</text></g>)}
         {rows.map((r, i) => { const imported = r.tickets > 0 && r.imported >= r.tickets; const on = selected < 0 ? i === rows.length - 1 : i === selected; return (
@@ -74,24 +74,6 @@ export function Bars({ rows, partLabel, rank, onRank, empty, printRows = 5 }: { 
           <b className="text-right tabular-nums" style={{ color: r.part ? VIZ.primary : VIZ.muted, fontWeight: r.part ? 700 : 400 }}>{r.part ? fmtInt(r.part) : '–'}</b>
           <span className="text-right font-semibold tabular-nums text-gray-900">{fmtInt(r.value)}</span>
         </li>); })}</ul>
-    </div>
-  );
-}
-
-/** Plain columns with the value on top: one series, any labels. `tone` colours a column, `on` marks the chosen one. */
-export function Columns({ rows, height = 150, onPick, label }: { rows: { key: string; label: string; sub?: string; value: number; tone?: string; on?: boolean }[]; height?: number; onPick?: (key: string) => void; label: string }) {
-  const max = Math.max(1, ...rows.map(r => r.value));
-  return (
-    <div className="flex items-end gap-1 sm:gap-1.5" role="img" aria-label={`${label}: ${rows.map(r => `${r.label} ${r.value}`).join(', ')}`}>
-      {rows.map(r => { const tone = r.tone || VIZ.primary; return (
-        <button key={r.key} type="button" disabled={!onPick} onClick={onPick ? () => onPick(r.key) : undefined} aria-pressed={r.on} className="group flex min-w-0 flex-1 flex-col items-center rounded-md px-0.5 pb-1 pt-1 disabled:cursor-default" style={{ background: r.on ? `${tone}14` : undefined }}>
-          <span className="flex w-full flex-col items-center justify-end" style={{ height }}>
-            <span className="text-[11px] font-semibold tabular-nums" style={{ color: r.value ? VIZ.text : VIZ.muted }}>{r.value ? fmtInt(r.value) : ''}</span>
-            <span className="mt-0.5 w-full max-w-[44px] rounded-t" style={{ height: r.value ? Math.max(3, Math.round((r.value / max) * (height - 22))) : 2, background: r.value ? tone : '#E5E7EB', opacity: r.on === false ? 0.55 : 1 }} />
-          </span>
-          <span className="mt-1 w-full truncate text-center text-[11px]" style={{ color: r.on ? tone : VIZ.lightText, fontWeight: r.on ? 700 : 400 }}>{r.label}</span>
-          {r.sub !== undefined && <span className="w-full truncate text-center text-[10px] text-gray-400">{r.sub}</span>}
-        </button>); })}
     </div>
   );
 }

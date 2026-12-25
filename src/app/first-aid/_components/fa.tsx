@@ -29,7 +29,7 @@ export async function postTransaction(company: string, body: Record<string, unkn
 }
 export async function loadHistory(company: string, from: string, to: string, extra: { item_id?: string; location_id?: string; /** '1' = include cancelled tickets (marked `voided`). */ voided?: '1' } = {}) {
   const q = new URLSearchParams({ company_id: company, from, to, ...extra });
-  return getJson<{ from: string; to: string; events: FaEvent[]; truncated: boolean }>(`/api/first-aid/history?${q}`);
+  return getJson<{ from: string; to: string; /** the day the company's records start */ first: string | null; events: FaEvent[]; truncated: boolean }>(`/api/first-aid/history?${q}`);
 }
 
 export { expiryDays, usableLots, pendingLots, expiredLots, balance, minFor, itemStatus, personLabel, openedContainers, openedUseLabel, addDays, isDispensable, physicalQty, statusLabel, writeOffReason, type ItemStatus, type OpenedInfo } from '@/lib/first-aid/model';

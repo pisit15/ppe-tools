@@ -78,9 +78,12 @@ export type FaCountLine = { itemId: string; counted: number | null; expiry?: str
 export type FaCountInput = { createId: string; locationId: string; date: string; lines: FaCountLine[]; disposeLotIds: string[]; notes: string; hasIssue: boolean };
 
 /** Admin overview of every company that uses First Aid: counts only, no person is named anywhere. */
-/** identified = tickets that name who took the medicine; Excel imports name nobody, so their months have no people count. */
-/** ticketsToDay / peopleToDay count only the days of the month up to today's day (records dated to a whole month — monthOnly — are left out). */
-export type FaOverviewMonth = { month: string; tickets: number; identified: number; imported: number; monthOnly: number; selfService: number; people: number; ticketsToDay: number; peopleToDay: number; lines: number; illness: number };
+/**
+ * Counted by visits.ts, the same rules as the company's own report. tickets = visits (one ticket = one visit);
+ * identified = visits that name who came; Excel imports name nobody, so their months have no people count.
+ * ticketsToDay / peopleToDay count only the days of the month up to today's day (visits dated to a whole month — monthOnly — are left out).
+ */
+export type FaOverviewMonth = { month: string; tickets: number; identified: number; imported: number; monthOnly: number; selfService: number; people: number; ticketsToDay: number; peopleToDay: number };
 export type FaOverviewCompany = {
   id: string; name: string; short: string;
   points: number; countedThisMonth: number; lastCount: string | null; lastIssue: string | null;
@@ -89,8 +92,8 @@ export type FaOverviewCompany = {
   stocked: number; withMin: number; qrPoints: number; openedExpired: number; openReports: number;
   refill: { name: string; balance: number; min: number; out: boolean }[];
   months: FaOverviewMonth[];
-  /** byMonth follows FaOverview.months. */
+  /** Visits by complaint and by medicine; byMonth follows FaOverview.months. */
   health: { group: string; label: string; count: number; byMonth: number[] }[];
-  meds: { name: string; lines: number; byMonth: number[] }[];
+  meds: { name: string; count: number; byMonth: number[] }[];
 };
 export type FaOverview = { asOf: string; months: string[]; companies: FaOverviewCompany[] };
