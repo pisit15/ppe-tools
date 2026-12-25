@@ -249,7 +249,7 @@
 .cells > span[data-state='none'] { background: #8c9196; }
 .late { padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid #f28e2b; border-radius: 12px; background: #fff; }
 .sheet { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: #fff; }
-.sheetBar { display: flex; flex: none; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.sheetBar { display: flex; flex: none; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .sheetBody { flex: 1; min-height: 0; overflow-y: auto; }
 .sheetFoot { display: flex; flex: none; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: #fff; }
 .sheetFoot > * { flex: 1; min-height: 48px; }
