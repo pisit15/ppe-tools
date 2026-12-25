@@ -99,8 +99,9 @@ test('main user edits names, reviews warnings, deactivates and restores employee
   expect((await read(child,'/api/ppe/requests?company_id=amt')).data.some(r=>r.status==='pending')).toBe(true);
   await child.close();
   await page.goto('/ppe/stock-out');
-  await page.getByPlaceholder('ค้นหาพนักงาน...').fill('EUI01');
-  await expect(page.getByRole('button').filter({hasText:'EUI01'})).toHaveCount(0);
+  await page.getByRole('button',{name:/^เลือกผู้เบิก/}).click();
+  await page.getByRole('combobox',{name:'พิมพ์ชื่อ รหัส หรือฝ่าย'}).fill('EUI01');
+  await expect(page.getByText('ไม่พบ “EUI01”')).toBeVisible();
   await page.goto('/ppe/history');
   await page.getByPlaceholder('ค้นหาสินค้า, พนักงาน, หมายเหตุ...').fill('EUI01');
   await expect(page.getByRole('cell').filter({hasText:oldUiName}).first()).toBeVisible();

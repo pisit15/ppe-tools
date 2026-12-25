@@ -3,7 +3,7 @@ const port = process.env.PPE_TEST_PORT || '4320';
 
 module.exports = defineConfig({
   testDir: './tests',
-  testMatch: ['ppe-order.spec.cjs', 'ppe-stock.spec.cjs', 'ppe-menu.spec.cjs'],
+  testMatch: ['ppe-order.spec.cjs', 'ppe-stock.spec.cjs', 'ppe-menu.spec.cjs', 'ppe-slip.spec.cjs'],
   timeout: 90000,
   expect: { timeout: 15000 },
   workers: 1,

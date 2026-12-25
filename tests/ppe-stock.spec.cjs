@@ -268,17 +268,17 @@ test('the two forms open with the product chosen on the stock page', async ({ pa
   await rows(page).filter({ hasText: every[2].name }).getByRole('button').first().click();
   await detail(page).getByRole('link', { name: 'เบิกออก' }).click();
   await expect(page).toHaveURL(/\/ppe\/stock-out\?company_id=aab&product_id=soon$/);
-  await expect(page.getByPlaceholder('พิมพ์ค้นหาสินค้า...')).toHaveValue(every[2].name);
-  await expect(page.getByText('คงเหลือ (ขั้นต่ำ 0)')).toBeVisible();
+  await expect(page.getByTestId('slip-line')).toHaveText(new RegExp(`${every[2].name}มี 1 ชิ้น`));
   await page.goBack();
   await rows(page).filter({ hasText: every[3].name }).getByRole('button').first().click();
   await detail(page).getByRole('link', { name: 'รับเข้า' }).click();
   await expect(page).toHaveURL(/\/ppe\/stock-in\?company_id=aab&product_id=empty$/);
-  await expect(page.getByPlaceholder('พิมพ์ค้นหาสินค้า...')).toHaveValue(every[3].name);
+  await expect(page.getByTestId('slip-line')).toContainText(every[3].name);
   // Another company does not have that product, so the choice goes with the company.
   await page.getByRole('combobox', { name: 'เลือกบริษัท', exact: true }).selectOption('bbb');
   await expect(page).toHaveURL(/\/ppe\/stock-in\?company_id=bbb$/);
-  await expect(page.getByPlaceholder('พิมพ์ค้นหาสินค้า...')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'ยังไม่มีรายการในใบ' })).toBeDisabled();
+  await expect(page.getByTestId('slip-line')).toHaveCount(0);
 });
 
 test('the old stock address opens the merged page and keeps the company', async ({ page }) => {

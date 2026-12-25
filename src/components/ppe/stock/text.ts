@@ -1,6 +1,6 @@
 import { DEPARTMENTS, UNIT_TYPES } from '@/lib/constants';
 import { orderMonths } from '@/lib/ppe-order';
-import { dayISO, dayNumber, TO_ORDER, type StockItem, type StockPile, type StockRow } from '@/lib/ppe-stock';
+import { dayISO, dayNumber, sumByUnit, TO_ORDER, type StockItem, type StockPile, type StockRow } from '@/lib/ppe-stock';
 import type { PPETransaction } from '@/lib/types';
 
 /** What the page is calculated from; the same for every product on it. */
@@ -25,6 +25,9 @@ export const periodText = (endMonth: string) => `${monthText(orderMonths(endMont
 export const numberText = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 export const unitText = (unit: string) => UNIT_TYPES.find(item => item.value === unit)?.label || unit;
 export const quantityText = (list: { unit: string; quantity: number }[]) => list.map(item => `${numberText(item.quantity)} ${unitText(item.unit)}`).join(' ');
+
+/** What several products come to, unit by unit. */
+export const sumText = (items: StockItem[], valueOf: (item: StockItem) => number) => quantityText(sumByUnit(items, valueOf));
 
 /** Day and month; the Buddhist year is added when the day is more than half a year away. */
 export function dayText(day: number | string, today: number): string {
@@ -115,7 +118,8 @@ export function itemText(item: StockItem, { today, leadDays, period }: StockCont
   return { head, detail, advice };
 }
 
-const departmentText = (name: string | null) => DEPARTMENTS.find(item => item.value === name)?.label || name || '';
+/** Departments of the first version were stored as English words. */
+export const departmentText = (name: string | null) => DEPARTMENTS.find(item => item.value === name)?.label || name || '';
 
 /** Who took it, or where it came from. */
 export function movementText(movement: PPETransaction): { text: string; quantity: string; incoming: boolean } {

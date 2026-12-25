@@ -68,7 +68,7 @@ function routes(db) {
   return {
     products: load('src/app/api/ppe/products/route.ts', shared).GET,
     remarks: load('src/app/api/ppe/order-remarks/route.ts', shared).GET,
-    transactions: load('src/app/api/ppe/transactions/route.ts', { ...shared, '@/lib/ppe-access': {}, '@/lib/toolsSession': {} }).GET,
+    transactions: load('src/app/api/ppe/transactions/route.ts', { ...shared, '@/lib/ppe-slip': load('src/lib/ppe-slip.ts'), '@/lib/ppe-access': {}, '@/lib/toolsSession': {} }).GET,
     stock: load('src/app/api/ppe/stock/route.ts', {
       ...shared,
       '@/lib/ppe-access': { requirePPEActor: async () => ({ isAdmin: true }) },

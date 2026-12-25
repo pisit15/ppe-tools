@@ -118,7 +118,7 @@ test('the two forms on the phone tabs fit the screen with long product names in 
   await mockPPE(page, [{ id: 'long', name: 'ถุงมือนีโอพรีนกันสารเคมี หนา 0.75mm (30 mil) สำหรับงานล้างถังและเปลี่ยนถ่ายน้ำยา (Size L)', stock: 5, moves: [['2026-12-01', 3], ['2026-12-02', 8, 'stock_in']] }]);
   for (const path of ['stock-out', 'stock-in']) {
     await page.goto(`/ppe/${path}?company_id=aab`);
-    await expect(page.getByText(/^ถุงมือนีโอพรีน/)).toBeVisible();
+    await expect(page.getByText(/^ถุงมือนีโอพรีน/).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
   }
 });

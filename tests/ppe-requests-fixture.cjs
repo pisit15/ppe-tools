@@ -75,8 +75,11 @@ async function startFixture(port=4328, options={}) {
           const offset=Number(url.searchParams.get('offset')||range[0]||0), limit=Number(url.searchParams.get('limit')||(range[1]?range[1]-offset+1:1000));
           rows=(await tx.query('select * from '+table+where+order+` limit ${limit} offset ${offset}`,params)).rows;
         } else if(req.method==='POST') {
-          const row=Array.isArray(body)?body[0]:body, keys=Object.keys(row);
-          rows=(await tx.query(`insert into ${table}(${keys.map(ident).join(',')}) values(${keys.map((_,i)=>'$'+(i+1)).join(',')}) returning *`,Object.values(row))).rows;
+          const list=Array.isArray(body)?body:[body], keys=Object.keys(list[0]);
+          rows=(await tx.query(`insert into ${table}(${keys.map(ident).join(',')}) values ${list.map((_,r)=>`(${keys.map((_,i)=>'$'+(r*keys.length+i+1)).join(',')})`).join(',')} returning *`,list.flatMap(row=>keys.map(key=>row[key])))).rows;
+        } else if(req.method==='DELETE') {
+          if(!where) throw new Error('Refusing to delete everything');
+          rows=(await tx.query(`delete from ${table}${where} returning *`,params)).rows;
         } else if(req.method==='PATCH') {
           const assignments=Object.entries(body).map(([k,v])=>{params.push(v);return `${ident(k)}=$${params.length}`;});
           rows=(await tx.query(`update ${table} set ${assignments.join(',')}${where} returning *`,params)).rows;

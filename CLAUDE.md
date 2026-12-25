@@ -62,10 +62,7 @@ KPI cards: เพิ่ม colored left border `style={{ borderLeft: '4px solid 
 
 ### Searchable Dropdown
 ใช้ shared component `src/components/ui/SearchableDropdown.tsx` (ค้นหา, ลูกศร/Enter/Esc, ลอยเหนือตารางได้)
-หน้า PPE เดิมยังเป็นแบบ inline ในแต่ละ page:
-Pattern: `useState` สำหรับ search term + `useRef` สำหรับ click-outside + `useMemo` สำหรับ filtered list
-ดูตัวอย่างที่ `src/app/ppe/stock-in/page.tsx` บรรทัด 36-80 (product search)
-และ `src/app/ppe/stock-out/page.tsx` (มี 2 ตัว: product + employee)
+ตัวอย่างการใช้: เลือกผู้เบิกและฝ่ายใน `src/components/ppe/slip/SlipPage.tsx`
 
 ### Toast Notification
 ```typescript
@@ -161,8 +158,8 @@ Enum ทั้งหมดอยู่ใน `src/lib/constants.ts` — อ่�
 src/app/ppe/
 ├── page.tsx            # Stock: status piles, run-out chart, one row per model, add/edit/switch off products (/ppe/inventory redirects here)
 ├── layout.tsx          # Shared layout: PPE menu + tabs of pages that share a menu entry
-├── stock-in/page.tsx   # Stock-in & return form with searchable product picker
-├── stock-out/page.tsx  # Stock-out & borrow form with product + employee pickers
+├── stock-in/page.tsx   # Stock-in & return: one PO, several products (components/ppe/slip)
+├── stock-out/page.tsx  # Stock-out & borrow: one person and day, several products (components/ppe/slip)
 ├── employees/page.tsx  # Employee CRUD with department filter cards
 ├── history/page.tsx    # Transaction history with charts & filterable table
 └── reports/
@@ -171,7 +168,7 @@ src/app/ppe/
 
 src/app/api/ppe/
 ├── products/route.ts      # CRUD products
-├── transactions/route.ts  # CRUD transactions (canonical example)
+├── transactions/route.ts  # CRUD transactions (canonical example); POST with `items` saves a whole slip or nothing
 ├── employees/route.ts     # CRUD employees
 ├── stock/route.ts         # Stock summary queries
 ├── menu-counts/route.ts   # Numbers in the menu: to order, requests waiting
@@ -181,6 +178,7 @@ src/lib/
 ├── constants.ts  # PPE_TYPES, UNIT_TYPES, TRANSACTION_TYPES, DEPARTMENTS, COLORS
 ├── types.ts      # All TypeScript types
 ├── ppe-order.ts  # Purchasing formula (owned by the purchasing department — do not change)
+├── ppe-slip.ts   # Slips: checks what is saved, groups entries, usual products and people
 ├── ppe-stock.ts  # Groups sizes into models and sorts products for the stock page
 └── supabase.ts   # Supabase client (browser + server)
 
@@ -190,6 +188,7 @@ src/components/
 ├── PPEMenu.tsx        # PPE menu: sidebar on computers, tab bar on phones
 ├── ppe/stock/         # Parts of the stock page
 ├── ppe/report/        # Parts of the usage report
+├── ppe/slip/          # Stock-out and stock-in page (SlipPage) and its parts
 ├── Sidebar.tsx        # Sidebar of Chemical and SHE Workforce
 └── ui/SearchableDropdown.tsx  # Shared searchable dropdown for lists over 20 items
 ```
