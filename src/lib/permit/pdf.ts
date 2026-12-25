@@ -75,7 +75,8 @@ export async function renderPermitPdf(p: Permit, options: PermitPdfOptions = {})
   const fontBytes = await readFile(path.join(process.cwd(), "public/fonts/NotoSansThai.ttf"));
   const font = await doc.embedFont(fontBytes, { subset: true });
   const metrics = createPdfTextMetrics(fontBytes);
-  const ref = options.preview ? "ตัวอย่าง" : p.id.slice(0, 8).toUpperCase();
+  const ref = options.preview ? "ตัวอย่าง" : p.permit_no || p.id.slice(0, 8).toUpperCase();
+  const place = [p.data.location, p.data.spot].filter(Boolean).join(" ");
   const status = options.preview ? "ร่าง ยังไม่ได้บันทึก" : STATUS_LABELS[displayStatus(p)];
   const hash = documentHash(p.data);
   const printedAt = new Date().toISOString();
@@ -143,7 +144,7 @@ export async function renderPermitPdf(p: Permit, options: PermitPdfOptions = {})
       };
       common(layout.company, "contractorName", "บริษัท / แผนก", p.data.contractorName);
       common(code === "006" ? undefined : layout.title, "title", "ชื่องาน", p.data.title);
-      common(layout.location, "location", "พื้นที่", p.data.location);
+      common(layout.location, "location", "พื้นที่", place);
       common(layout.detail, "detail", "รายละเอียดงาน", p.data.detail);
       common(layout.fire, "fireImpact", "ผลกระทบระบบดับเพลิง", p.data.fireImpact);
       common(layout.phone, "phone", "ติดต่อ", p.data.phone);
@@ -229,7 +230,7 @@ export async function renderPermitPdf(p: Permit, options: PermitPdfOptions = {})
       ["เวลาเริ่ม - สิ้นสุด (ประเทศไทย)", `${date(p.data.startsAt)} ${date(p.data.startsAt,true)} - ${date(p.data.endsAt)} ${date(p.data.endsAt,true)}`],
       ["งานโครงการ", p.data.project ? "ใช่" : "ไม่ใช่"],
     ] : [
-      ["ชื่องาน", p.data.title], ["พื้นที่", p.data.location], ["บริษัท / แผนก", p.data.contractorName],
+      ["ชื่องาน", p.data.title], ["พื้นที่", place], ["บริษัท / แผนก", p.data.contractorName],
       ["รายละเอียดงาน", p.data.detail], ["ผู้ปฏิบัติงาน", p.data.workers], ["ติดต่อ", p.data.phone],
       ["เวลาเริ่ม - สิ้นสุด (ประเทศไทย)", `${date(p.data.startsAt)} ${date(p.data.startsAt,true)} - ${date(p.data.endsAt)} ${date(p.data.endsAt,true)}`],
       ["ผลกระทบระบบดับเพลิง", p.data.fireImpact], ["งานโครงการ", p.data.project ? "ใช่" : "ไม่ใช่"],
@@ -295,7 +296,10 @@ export async function renderPermitPdf(p: Permit, options: PermitPdfOptions = {})
     }
     paragraph("รหัสข้อมูลขณะลงนาม", s.hash, signatureTitle);
   }
-  if(!options.preview)for (const e of p.data.events) paragraph("ประวัติ", `${date(e.at)} ${date(e.at,true)} | ${e.name} | ${actionLabels[e.action] || e.action} | ${e.note || "-"}`, signatureTitle);
+  // The form saves drafts by itself; those saves are summed up in one line so the history stays readable.
+  const saves = p.data.events.filter(e => e.action === "edit" && !e.note);
+  if (!options.preview && saves.length) paragraph("บันทึกร่าง", `${saves.length} ครั้ง ล่าสุด ${date(saves.at(-1)!.at)} ${date(saves.at(-1)!.at,true)}`, signatureTitle);
+  if(!options.preview)for (const e of p.data.events.filter(e => !saves.includes(e))) paragraph("ประวัติ", `${date(e.at)} ${date(e.at,true)} | ${e.name} | ${actionLabels[e.action] || e.action} | ${e.note || "-"}`, signatureTitle);
   for (const a of p.data.attachments) paragraph("เอกสารแนบในระบบ", a.name, signatureTitle);
   if (!options.preview && p.data.sourcePermitId) paragraph("ใบอนุญาตต้นทาง", p.data.sourcePermitId, signatureTitle);
   for (const [i, pg] of doc.getPages().entries()) pg.drawText(`${i + 1}/${doc.getPageCount()}`, {x: pg.getWidth()-32, y: 4.5, size: 6, font, color: ink});

@@ -14,6 +14,14 @@ const { startFixture } = require("./chemical-db-fixture.cjs");
         json(200, { ok: true });
         return true;
       }
+      // Local seeding only: this emulator listens on 127.0.0.1 and never holds real data.
+      if (url.pathname === "/__test/sql" && req.method === "POST") {
+        let sql = "";
+        for await (const chunk of req) sql += chunk;
+        await db.exec(sql);
+        json(200, { ok: true });
+        return true;
+      }
       return handle(context);
     },
   });

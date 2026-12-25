@@ -1,16 +1,19 @@
 WORK PERMIT — implementation and rollout notes
 
 Entry: /permit (existing EA SHE Tools application)
-Branch: codex/amt-permit-v2
+Screens redesigned 25 Dec 2026: see docs/work-permit-workspace-design.md
 
 IMPLEMENTED
-- Live original-template preview beside the editor on desktop, canvas PDF.js display with zoom/page controls, and a mobile preview dialog. Debounced private POST preview accepts partial drafts, uses authoritative active company templates, strips images/signatures/history and never saves a permit.
-- Preview and final PDF share the same ink-aware text layout: actual glyph bounds, width/height/padding checks, measured annex reference fallback, and full-value retention in annexes. Nonempty overflow/unmapped fields are reported by form/field and link back to the editor.
-- Input changes immediately mark the previous image stale; aborted/late responses and cancelled renders cannot overwrite the latest image. Unsaved previews have no document QR or signatures.
+- The original template with the current answers opens on demand from the form and from every permit. The private POST preview accepts partial drafts, uses authoritative active company templates, strips images/signatures/history and never saves a permit.
+- Preview and final PDF share the same ink-aware text layout: actual glyph bounds, width/height/padding checks, measured annex reference fallback, and full-value retention in annexes. The preview says how many answers continue in the annex. Unsaved previews have no document QR or signatures.
+- Unfinished drafts can be saved. The form and the server use one list of what is still missing (src/lib/permit/readiness.ts).
+- Running number WP-YYMM-NNN per company and month, given by the database when a request is first sent.
+- Requesters are warned about other work in the same area at the same time; approvers see it too. Contractor accounts see only the time and the kind of work.
+- Requests can be filled in from contractor visits approved in the visitor module (today and tomorrow) or from an earlier permit.
 - Dedicated contractor accounts and cookie; existing staff use Tools login.
 - Contractor starts_at/expires_at and active status checked on every API request.
 - Contractor sees only own permits in assigned company. No access to PPE/Chemical from permit cookie.
-- Admin creates contractor accounts, suspends them and assigns existing internal accounts to signer roles.
+- Admin creates requester accounts (user name and password are made by the system, shown once), renews, resets or suspends them, and assigns existing internal accounts to signer roles.
 - Company-scoped, versioned template editor; AMITA 9-template seed import starts inactive.
 - General and specialist forms in one work package; server-owned template snapshot.
 - Draft/edit, submit, ordered approval, site-owner start, suspend/resume, inspection, ordered closure, cancellation.
@@ -19,7 +22,7 @@ IMPLEMENTED
 - Returned requests retain the prior signed snapshot in the audit event and mark old signatures superseded.
 - Optimistic concurrency on every permit update; append-only audit and immutable final documents.
 - Small PDF/PNG/JPG attachments, authenticated source PDF viewing, printable digital document and authenticated QR verification.
-- Responsive Thai UI, company selector, server-side history search/pagination and company/owner scoped queue totals. Dashboard refreshes every minute while visible.
+- Responsive Thai UI, company selector, daily board by area and time, server-side search/sort/pagination. The board refreshes every minute while visible.
 - Company-scoped permit_admin can manage requesters, signers, templates and standard locations only within their company; only global admin grants/revokes permit_admin. Existing allowed_modules restrictions are enforced.
 - AMT detailed version 2 packages for General and Height, original PDF SHA-256 and immutable checked layout. Explicit hazard applicability, controls, equipment/PPE choices and exact paper inspection rows; no preselected safety results.
 - Guided work selection adds General to specialist work; standard locations select responsible signers; common entries are shared across v2 forms; worker count is explicit.
@@ -27,14 +30,16 @@ IMPLEMENTED
 - Template activation is transactional, one active version per company/code with reviewer/time. Existing document snapshots stay unchanged.
 
 ROLLOUT (not automatically applied to production)
-1. Review and apply supabase/migrations/20261015063802_work_permit.sql.
+1. Review and apply supabase/migrations/20261015063802_work_permit.sql and the later *_permit_*.sql files in order.
+   20261225120000_permit_board.sql must be applied BEFORE the code that uses it is deployed; it only adds, so the previous pages keep working.
 2. Existing environment: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY,
    SUPABASE_SERVICE_ROLE_KEY, TOOLS_SESSION_SECRET. Service key must remain server-only.
 3. Build and deploy this checkout to the existing tools.eashe.org project. No new hosting project is needed.
 4. Admin opens /permit, selects AMT, imports the 9 templates, reviews them against original PDFs,
    adjusts field lists and revisions as needed, then activates approved templates.
 5. Assign separate internal accounts for area owner and safety. Add project manager when relevant.
-6. Create time-limited contractor accounts and distribute credentials through the company's process.
+6. Create time-limited requester accounts and distribute credentials through the company's process.
+Steps 4-6 are the four sections of the settings page, which shows what is still missing.
 
 DOCUMENT REVIEW REQUIRED
 - Imported digital checklists are summarized editable transcriptions, not exact facsimiles.
@@ -45,12 +50,12 @@ DOCUMENT REVIEW REQUIRED
 - Original PDFs are served behind permit authorization; not placed in public/.
 
 CURRENT LIMITS / NEXT IMPLEMENTATION
-- Original-template PDF export overlays recorded job details and workflow signatures on all supplied AMITA PDF pages, preserving original revision/layout. The original-template action is limited to matching AMT source revisions; other templates retain digital summary printing.
+- Original-template PDF export overlays recorded job details and workflow signatures on all supplied AMITA PDF pages, preserving original revision/layout. The original-template action is limited to matching AMT source revisions; other templates print a complete summary with every answer, signature and a status QR.
 - Digital checklists are broader than some paper rows. Individual paper checkboxes, gas measurement cells, and roles without an exact recorded equivalent remain blank; complete answers, long values, signer identities/hashes and events are printed in labelled annexes. No safety results are inferred.
 - On-site checks and gas readings use text entries, not structured hourly measurement tables.
 - Overtime/extension is a new linked request, not a separate same-document overtime approval workflow.
 - Attachments are limited to 8 files, 350 KB each, stored in private permit JSON. Move to private object storage before increasing size.
-- Dashboard includes actionable personal, today, expiring and closing queues across all history. External LINE/email delivery and area/time conflict detection are pending.
+- Nothing is sent by LINE or email: the page prepares the message, the person sends it.
 - Contractors do not share each other's permits even when they have the same contractor company name.
 - New v2 template packages are imported inactive for company review; no personnel are assigned automatically. Global admin must name the AMT manager; manager assigns actual signers/locations. Hot Work revision and Confined Space specifics require AMT document owner confirmation.
 
@@ -58,7 +63,8 @@ VALIDATION
 node --test tests/permit.test.cjs
 node --test tests/permit-pdf.test.cjs
 node --test tests/amt-forms.test.cjs tests/permit-amt-v2.test.cjs
-node --test tests/permit-preview-data.test.cjs tests/permit-text-layout.test.cjs
+node --test tests/permit-preview-data.test.cjs tests/permit-text-layout.test.cjs tests/permit-template-upgrade.test.cjs
+node --test tests/permit-api.test.cjs tests/permit-draft.test.cjs
 node node_modules/typescript/bin/tsc --noEmit --incremental false
 node node_modules/@playwright/test/cli.js test --config playwright.permit.config.cjs
 node tests/chemical-build.cjs

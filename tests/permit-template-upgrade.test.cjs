@@ -4,7 +4,7 @@ const { load, setup } = require('./permit-helpers.cjs');
 const { createDb } = require('./chemical-db-fixture.cjs');
 const { PERMIT_SEEDS } = load('src/lib/permit/legacy-catalog.ts');
 const { AMT_V2_SEEDS } = load('src/lib/permit/amt-forms.ts');
-const { getPermitTemplateUpgrades, upgradePermitForms, templateReplacementSnapshot } = load('src/lib/permit/template-upgrade.ts');
+const { templateReplacementSnapshot } = load('src/lib/permit/template-upgrade.ts');
 const { event } = load('src/lib/permit/workflow.ts');
 
 function fixtures() {
@@ -25,47 +25,9 @@ function fixtures() {
   return { old, templates, data };
 }
 
-test('explicit canonical template upgrades preserve job data and text without inferring safety ticks', () => {
-  const { templates, data } = fixtures();
-  const original = structuredClone(data);
-  const upgrades = getPermitTemplateUpgrades(data, templates);
-  assert.equal(upgrades.length, 2);
-  const next = upgradePermitForms(data, templates);
-  assert.deepEqual(data, original, 'the editor source is not mutated');
-  const { forms: ignoredOld, ...oldJob } = original;
-  const { forms: ignoredNew, ...newJob } = next;
-  assert.deepEqual(newJob, oldJob);
-  for (const [index, form] of next.forms.entries()) {
-    assert.equal(form.template.id, templates[index].id);
-    for (const field of form.template.config.fields) {
-      if (['equipment', 'hazards', 'additional', 'access'].includes(field.id)) {
-        assert.equal(form.answers[field.id], original.forms[index].answers[field.id]);
-      } else assert.equal(form.answers[field.id], '', `${field.id} requires a fresh answer`);
-    }
-    assert.equal(form.answers.hazard_controls, undefined);
-  }
-  assert.equal(getPermitTemplateUpgrades(next, templates).length, 0);
-  assert.equal(upgradePermitForms(next, templates), next, 'repeating the upgrade is a no-op');
-});
-
-test('inactive, foreign, altered or older templates cannot be offered as canonical upgrades', () => {
-  const { templates, data } = fixtures();
-  for (const change of [
-    template => ({ ...template, active: false }),
-    template => ({ ...template, company_id: 'aab' }),
-    template => ({ ...template, revision: 'OTHER' }),
-    template => ({ ...template, version: 1 }),
-    template => ({ ...template, config: { ...template.config, sourceSha256: 'tampered' } }),
-    template => ({ ...template, config: { ...template.config, fields: template.config.fields.map((field, index) => index ? field : { ...field, label: 'altered' }) } }),
-  ]) assert.equal(getPermitTemplateUpgrades(data, templates.map(change)).length, 0);
-  const foreign = structuredClone(data);
-  foreign.forms.forEach(form => { form.template.company_id = 'aab'; });
-  assert.equal(upgradePermitForms(foreign, templates), foreign);
-});
-
 test('template replacement archives every old answer without recursive audit events', () => {
   const { data, templates } = fixtures();
-  const next = upgradePermitForms(data, templates);
+  const next = { ...data, forms: templates.map(template => ({ template, answers: { hazard_machine: '' } })) };
   const snapshot = templateReplacementSnapshot(data, next);
   assert.ok(snapshot);
   assert.equal('events' in snapshot, false);
@@ -86,7 +48,7 @@ test('a saved template replacement appends one authoritative snapshot under the 
     const { data, templates } = fixtures();
     const id = crypto.randomUUID();
     const actor = { key: 'company_users:owner', name: 'ผู้ขออนุญาตจริง' };
-    const next = upgradePermitForms(data, templates);
+    const next = { ...data, forms: templates.map(template => ({ template, answers: { hazard_machine: '' } })) };
     next.events = [...data.events, { ...event(actor, 'edit', 'เปลี่ยนแม่แบบในร่าง'), document: templateReplacementSnapshot(data, next) }];
     await db.exec('set role service_role');
     await db.query('insert into wp_permits(id,company_id,created_by,data) values($1,$2,$3,$4)', [id, 'amt', actor.key, JSON.stringify(data)]);

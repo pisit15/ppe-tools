@@ -62,6 +62,8 @@ export type PermitEvent = {
 export type PermitData = {
   title: string;
   location: string;
+  /** Exact spot inside the area, e.g. "หลังคา แนวเสา C4". Older permits do not have it. */
+  spot?: string;
   detail: string;
   contractorName: string;
   phone: string;
@@ -91,6 +93,8 @@ export type PermitStatus =
   | "cancelled";
 export type Permit = {
   id: string;
+  /** WP-YYMM-NNN, given when the request is first sent. Null for unsent drafts and permits older than 25 Dec 2026. */
+  permit_no?: string | null;
   company_id: string;
   created_by: string;
   status: PermitStatus;
@@ -98,6 +102,50 @@ export type Permit = {
   data: PermitData;
   created_at: string;
   updated_at: string;
+};
+/** One permit without templates, signature images and attachments: what the board and the list load. */
+export type PermitRow = {
+  id: string;
+  permit_no: string | null;
+  created_by: string;
+  status: PermitStatus;
+  version: number;
+  title: string;
+  location: string;
+  spot: string;
+  contractorName: string;
+  startsAt: string;
+  endsAt: string;
+  project: boolean;
+  workerCount: number | null;
+  approvers: Partial<Record<PermitRole, string>>;
+  requester: string;
+  forms: { code: string; name: string; roles: PermitRole[] }[];
+  signatures: { stage: string; role: string; name: string; at: string }[];
+  /** Last event that moved the permit on. Draft edits and passed inspections do not count. */
+  last: { action: string; name: string; at: string; note: string } | null;
+};
+export type PermitLocation = {
+  id: string;
+  company_id: string;
+  name: string;
+  department: string;
+  area_owner: string;
+  safety: string;
+  active: boolean;
+};
+/** A contractor visit already approved in the visitor module, offered to fill in a request. */
+export type PermitVisit = {
+  id: string;
+  company: string;
+  day: string;
+  from: string;
+  to: string;
+  areas: string[];
+  spot: string;
+  phone: string;
+  people: number;
+  workers?: string[];
 };
 export const ROLE_LABELS: Record<PermitRole, string> = {
   area_owner: "เจ้าของพื้นที่",

@@ -59,6 +59,14 @@ async function setup(db) {
   );
   await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261015090322_permit_requester_types.sql'), 'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261102063005_permit_amt_v2.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261225120000_permit_board.sql'), 'utf8'));
+  // Only the visitor columns the permit module reads. Dates are text here because the emulator returns raw rows.
+  await db.exec(`
+    create table visitor_company_options(company_id text primary key, areas text[] not null default '{}');
+    create table visitor_requests(id uuid primary key default gen_random_uuid(), company_id text, status text, purpose text, visitor_company text, arrival_date text, time_from time, time_to time, work_areas text[], work_area_detail text default '', informer_phone text default '');
+    create table visitor_persons(id uuid primary key default gen_random_uuid(), request_id uuid references visitor_requests(id), seq int, name text, detail text default '');
+    insert into visitor_company_options values ('amt', array['FB01 ชั้น 1','FB01 ชั้น 2','อาคาร UT','อาคาร Warehouse ใหม่','ESS','อื่น ๆ']);
+  `);
   const bcrypt = require("bcryptjs");
   const hash = await bcrypt.hash("local-test-only", 4);
   for (const [username, id] of [

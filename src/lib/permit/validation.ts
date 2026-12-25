@@ -1,6 +1,7 @@
 import { AccessError } from "@/lib/toolsSession";
 import type { PermitData, PermitTemplate } from "./types";
 import { AMT_V2_SEEDS } from "./amt-forms";
+import { permitIssues } from "./readiness";
 const stable = (v: unknown): string => JSON.stringify(v, (_, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))) : value);
 export const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -122,12 +123,15 @@ export function validateTemplate(v: unknown): PermitTemplate["config"] {
 export function validateData(
   b: unknown,
   templates: PermitTemplate[],
-  options: { preview?: boolean } = {},
+  options: { preview?: boolean; draft?: boolean } = {},
 ): PermitData {
   const preview=options.preview===true;
+  // A draft may be incomplete; permitIssues() is what stops an incomplete one from being sent.
+  const whole=!preview&&options.draft!==true;
   const d = b as PermitData;
-  if (!d || !Array.isArray(d.forms) || d.forms.length < 1 || d.forms.length > 9)
+  if (!d || !Array.isArray(d.forms) || (d.forms.length < 1 && options.draft !== true) || d.forms.length > 9)
     throw new AccessError("เลือกแบบฟอร์ม 1–9 ฉบับ", 400);
+  // The database searches by these two times, so even a draft must carry a valid range.
   const startsAt = text(d.startsAt ?? "", "เวลาเริ่ม", 40, !preview),
     endsAt = text(d.endsAt ?? "", "เวลาสิ้นสุด", 40, !preview);
   if (
@@ -197,7 +201,7 @@ export function validateData(
       )
         throw new AccessError("เนื้อหาไฟล์ไม่ตรงชนิดที่ระบุ", 400);
       attachments.push({
-        id: crypto.randomUUID(),
+        id: uuid.test(String(a.id)) && !attachments.some((x) => x.id === a.id) ? a.id : crypto.randomUUID(),
         name,
         type: a.type,
         data: a.data,
@@ -205,17 +209,18 @@ export function validateData(
     }
   }
   return {
-    title: text(d.title ?? "", "ชื่องาน", 200, !preview),
-    location: text(d.location ?? "", "พื้นที่", 300, !preview),
-    detail: text(d.detail ?? "", "รายละเอียด", 5000, !preview),
-    contractorName: text(d.contractorName ?? "", "บริษัทผู้ปฏิบัติงาน", 200, !preview),
-    phone: text(d.phone ?? "", "เบอร์ติดต่อ", 80, !preview),
-    workers: text(d.workers ?? "", "รายชื่อผู้ปฏิบัติงาน", 5000, !preview),
+    title: text(d.title ?? "", "ชื่องาน", 200, whole),
+    location: text(d.location ?? "", "พื้นที่", 300, whole),
+    ...(d.spot ? { spot: text(d.spot, "จุดทำงาน", 120, false) } : {}),
+    detail: text(d.detail ?? "", "รายละเอียด", 5000, whole),
+    contractorName: text(d.contractorName ?? "", "บริษัทผู้ปฏิบัติงาน", 200, whole),
+    phone: text(d.phone ?? "", "เบอร์ติดต่อ", 80, whole),
+    workers: text(d.workers ?? "", "รายชื่อผู้ปฏิบัติงาน", 5000, whole),
     ...(d.workerCount!==undefined ? {workerCount:(()=>{if(!Number.isInteger(d.workerCount)||d.workerCount!<1||d.workerCount!>500)throw new AccessError("จำนวนผู้ปฏิบัติงานต้องเป็น 1–500 คน",400);return d.workerCount;})()}:{}),
     ...(d.locationId ? {locationId:uuid.test(d.locationId)?d.locationId:(()=>{throw new AccessError("พื้นที่มาตรฐานไม่ถูกต้อง",400);})()}:{}),
     startsAt: startsAt ? new Date(startsAt).toISOString() : "",
     endsAt: endsAt ? new Date(endsAt).toISOString() : "",
-    fireImpact: text(d.fireImpact ?? "", "ผลกระทบระบบดับเพลิง", 1500, !preview),
+    fireImpact: text(d.fireImpact ?? "", "ผลกระทบระบบดับเพลิง", 1500, whole),
     project: d.project === true,
     forms,
     approvers,
@@ -228,45 +233,7 @@ export function validateData(
   };
 }
 export function assertReady(d: PermitData) {
-  if (Date.parse(d.endsAt) <= Date.now())
-    throw new AccessError("ช่วงเวลาที่ขออนุญาตหมดอายุแล้ว", 400);
-  if(d.forms.some(f=>f.template.config.layoutVersion==='amt-2026-11-v2')&&!d.workerCount)throw new AccessError("ระบุจำนวนผู้ปฏิบัติงานก่อนส่งคำขอ",400);
-  for (const f of d.forms)
-    for (const field of f.template.config.fields) {
-      const a = f.answers[field.id] || "";
-      if(f.template.config.layoutVersion==='amt-2026-11-v2'&&field.id.startsWith('control_')) {
-        const hazard=f.template.config.fields.find(h=>h.id.startsWith('hazard_')&&field.id.startsWith(`control_${h.id.slice(7)}_`));
-        if(hazard&&f.answers[hazard.id]==='no')continue;
-      }
-      if (
-        (field.required && !a.trim()) ||
-        (field.kind === "check" &&
-          (a === "no" || (a.startsWith("na:") && a.slice(3).trim().length < 3)))
-      )
-        throw new AccessError(
-          `ตรวจสอบ ${f.template.code}: ${field.label} (ไม่ผ่าน หรือยังไม่ระบุเหตุผลที่ไม่เกี่ยวข้อง)`,
-          400,
-        );
-    }
-  for(const f of d.forms.filter(f=>f.template.config.layoutVersion==='amt-2026-11-v2')) {
-    if(f.template.source_code==='004') {
-      if(!['equipment_mewp','equipment_scaffold','equipment_ladder','equipment_other'].some(k=>f.answers[k]==='yes'))throw new AccessError("เลือกวิธีเข้าถึงพื้นที่ทำงานบนที่สูงอย่างน้อยหนึ่งวิธี",400);
-      if(f.answers.check_3==='yes'&&f.answers.ppe_harness!=='yes')throw new AccessError("ผลตรวจชุดกันตกไม่ตรงกับ PPE ที่เลือก กรุณาทบทวน",400);
-      for(const [equipment,check] of [['equipment_ladder','check_1'],['equipment_scaffold','check_2']])if(f.answers[equipment]==='yes'&&f.answers[check]!=='yes')throw new AccessError("อุปกรณ์ที่เลือกต้องมีผลตรวจผ่านก่อนส่งคำขอ",400);
-    }
-    for(const [id,answer] of Object.entries(f.answers)) {
-      if(answer!=='yes')continue;
-      const other=f.template.config.fields.find(x=>x.id===`${id}_text`);
-      if(other&&!f.answers[other.id]?.trim())throw new AccessError(`ระบุ ${other.label}`,400);
-      if(id.startsWith('hazard_')) {
-        const prefix=`control_${id.slice(7)}_`;
-        if(!Object.entries(f.answers).some(([key,v])=>key.startsWith(prefix)&&!key.endsWith('_text')&&v==='yes'))throw new AccessError(`เลือกมาตรการควบคุมสำหรับ ${f.template.config.fields.find(x=>x.id===id)?.label}`,400);
-      }
-    }
-  }
-  if (
-    d.forms.some((f) => f.template.source_code === "006") &&
-    !d.attachments.length
-  )
-    throw new AccessError("แนบหลักฐานสำหรับงานที่อับอากาศก่อนส่งคำขอ", 400);
+  const issues = permitIssues(d);
+  if (issues.length)
+    throw new AccessError(`ยังส่งไม่ได้ ขาด: ${issues.slice(0, 4).map((i) => i.label).join(", ")}${issues.length > 4 ? ` และอีก ${issues.length - 4} อย่าง` : ""}`, 400);
 }

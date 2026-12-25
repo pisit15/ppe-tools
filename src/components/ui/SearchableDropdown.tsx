@@ -7,7 +7,9 @@ import { ChevronDown, Search } from 'lucide-react';
 export interface DropdownOption { value: string; label: string; hint?: string }
 
 /** Picker for lists too long for a native select: type to narrow it, arrows and Enter to choose, Escape to leave. */
-export default function SearchableDropdown({ value, options, onChange, ariaLabel, placeholder = 'เลือก', searchPlaceholder = 'พิมพ์เพื่อค้นหา', invalid = false, disabled = false, className = '' }: {
+export default function SearchableDropdown({ id, value, options, onChange, ariaLabel, placeholder = 'เลือก', searchPlaceholder = 'พิมพ์เพื่อค้นหา', invalid = false, disabled = false, className = '' }: {
+  /** For a <label> or a link that jumps to this field. */
+  id?: string;
   value: string;
   options: DropdownOption[];
   onChange: (value: string) => void;
@@ -65,7 +67,7 @@ export default function SearchableDropdown({ value, options, onChange, ariaLabel
 
   return (
     <>
-      <button ref={button} type="button" disabled={disabled} aria-label={`${ariaLabel}: ${chosen?.label || 'ยังไม่ได้เลือก'}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? hide(false) : show())}
+      <button ref={button} id={id} type="button" disabled={disabled} aria-label={`${ariaLabel}: ${chosen?.label || 'ยังไม่ได้เลือก'}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? hide(false) : show())}
         className={`flex min-h-10 w-full items-center gap-2 rounded-lg border bg-white px-2.5 py-1.5 text-left ${invalid ? 'border-[#B25E00]' : 'border-[#CDD5DE]'} disabled:bg-gray-50 ${className}`}>
         <span className={`min-w-0 flex-1 ${chosen ? 'text-gray-900' : 'text-gray-500'}`}>{chosen?.label || placeholder}</span>
         <ChevronDown size={14} className="shrink-0 text-gray-500" aria-hidden="true" />

@@ -313,3 +313,5 @@ export type * from './visitor/types';
 export type * from './inspect/types';
 // SHE Data Center (tables ohse_*): see src/lib/ohse/types.ts
 export type * from './ohse/types';
+// Work Permit module (tables wp_*): see src/lib/permit/types.ts
+export type * from './permit/types';

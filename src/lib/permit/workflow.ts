@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { AccessError } from "@/lib/toolsSession";
+import { approverIssues } from "./readiness";
 import { assertReady, png, text } from "./validation";
 import {
   requiredRoles,
@@ -72,14 +73,10 @@ export function transition(
     case "submit":
       if (!owner || p.status !== "draft") deny();
       assertReady(d);
-      for (const r of roles)
-        if (!d.approvers[r] || d.approvers[r] === a.key)
-          throw new AccessError(
-            "เลือกผู้อนุมัติทุกบทบาท โดยต้องไม่ใช่ผู้ยื่นคำขอ",
-            400,
-          );
-      if (new Set(roles.map((r) => d.approvers[r])).size !== roles.length)
-        throw new AccessError("ผู้อนุมัติแต่ละบทบาทต้องเป็นคนละบัญชี", 400);
+      {
+        const [first] = approverIssues(d, a.key);
+        if (first) throw new AccessError(first.label, 400);
+      }
       sign("request", "requester");
       next.status = "submitted";
       break;
@@ -152,10 +149,11 @@ export function transition(
         deny("ผู้ตรวจต้องบันทึกผลตรวจ");
       {
         let unsafe=b.unsafe===true;
-        const structured=d.forms.filter(f=>f.template.config.layoutVersion==='amt-2026-11-v2'&&f.template.config.fields.some(x=>x.kind==='check'));
-        if(structured.length) {
-          const raw=b.inspection as {formCode?:string;answers?:Record<string,string>}|undefined;
-          const form=structured.find(f=>f.template.code===raw?.formCode);
+        const listed=d.forms.filter(f=>f.template.config.fields.some(x=>x.kind==='check'));
+        const raw=b.inspection as {formCode?:string;answers?:Record<string,string>}|undefined;
+        // Permits with a tick-box form must name the form inspected; older ones may record a note only.
+        if(raw||listed.some(f=>f.template.config.layoutVersion==='amt-2026-11-v2')) {
+          const form=listed.find(f=>f.template.code===raw?.formCode);
           if(!form||!raw?.answers)throw new AccessError("กรอกผลตรวจตามรายการของแบบฟอร์ม",400);
           const answers:Record<string,string>={};
           for(const field of form.template.config.fields.filter(f=>f.kind==='check')) {
