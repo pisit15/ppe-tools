@@ -9,7 +9,7 @@ const {AMT_V2_SEEDS}=load('src/lib/permit/amt-forms.ts');
 const {transition,documentHash}=load('src/lib/permit/workflow.ts');
 let signature;
 before(async()=>{
- const {chromium}=require('@playwright/test');const browser=await chromium.launch({channel:'msedge'});
+ const {chromium}=require('@playwright/test');const browser=await chromium.launch({channel:process.env.PERMIT_TEST_BROWSER||'msedge'});
  try {const pg=await browser.newPage();signature=await pg.evaluate(()=>{
   const c=document.createElement('canvas');c.width=300;c.height=80;const x=c.getContext('2d');
   x.strokeStyle='#183b67';x.lineWidth=3;x.beginPath();x.moveTo(20,45);x.bezierCurveTo(60,0,80,75,160,20);x.bezierCurveTo(210,0,170,75,270,35);x.stroke();

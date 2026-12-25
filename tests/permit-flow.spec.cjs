@@ -121,10 +121,10 @@ test("full permit workflow, authorization, signatures, template versions and PDF
   }
   await worker
     .getByLabel("เจ้าของพื้นที่", { exact: true })
-    .selectOption("company_users:aaaaaaaa-1111-4111-8111-111111111111");
+    .selectOption("company_users:101");
   await worker
     .getByLabel("เจ้าหน้าที่ความปลอดภัย", { exact: true })
-    .selectOption("company_users:bbbbbbbb-1111-4111-8111-111111111111");
+    .selectOption("company_users:102");
   await worker.getByRole("button", { name: "บันทึกร่างคำขอ" }).click();
   await expect(
     worker.getByRole("button", { name: "ลงนามส่งคำขอ", exact: true }),

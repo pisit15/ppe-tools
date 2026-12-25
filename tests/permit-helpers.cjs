@@ -39,6 +39,12 @@ function load(file) {
   return m.exports;
 }
 async function setup(db) {
+  // Same id types as production: integers for company_users/admin_accounts, uuid for tools_users.
+  await db.exec(`
+    alter table company_users drop column id; alter table company_users add column id serial primary key;
+    alter table admin_accounts drop column id; alter table admin_accounts add column id serial primary key;
+    alter table tools_users add column display_name text;
+  `);
   await db.exec(
     "create table ppe_products(id uuid primary key default gen_random_uuid(),company_id text,name text);insert into ppe_products(company_id,name) values ('amt','Test PPE');",
   );
@@ -56,15 +62,15 @@ async function setup(db) {
   const bcrypt = require("bcryptjs");
   const hash = await bcrypt.hash("local-test-only", 4);
   for (const [username, id] of [
-    ["permit-owner", "aaaaaaaa-1111-4111-8111-111111111111"],
-    ["permit-safety", "bbbbbbbb-1111-4111-8111-111111111111"],
+    ["permit-owner", 101],
+    ["permit-safety", 102],
   ])
     await db.query(
       "insert into company_users(id,username,password,company_id,company_name) values ($1,$2,$3,$4,$5)",
       [id, username, hash, "amt", "AMT"],
     );
   await db.query(
-    "insert into wp_members(company_id,actor_key,display_name,role) values ('amt','company_users:aaaaaaaa-1111-4111-8111-111111111111','เจ้าของพื้นที่ทดสอบ','area_owner'),('amt','company_users:bbbbbbbb-1111-4111-8111-111111111111','จป. ทดสอบ','safety')",
+    "insert into wp_members(company_id,actor_key,display_name,role) values ('amt','company_users:101','เจ้าของพื้นที่ทดสอบ','area_owner'),('amt','company_users:102','จป. ทดสอบ','safety')",
   );
 }
 module.exports = { load, setup };

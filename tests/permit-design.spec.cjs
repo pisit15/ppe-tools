@@ -1,8 +1,8 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 
-const ownerKey = 'company_users:aaaaaaaa-1111-4111-8111-111111111111';
-const safetyKey = 'company_users:bbbbbbbb-1111-4111-8111-111111111111';
+const ownerKey = 'company_users:101';
+const safetyKey = 'company_users:102';
 const signature = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jmV8AAAAASUVORK5CYII=';
 const output = 'output/permit';
 test.use({ actionTimeout: 15000 });

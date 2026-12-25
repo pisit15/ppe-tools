@@ -1,11 +1,12 @@
 const { spawn } = require("node:child_process");
 const path = require("node:path");
-const { setup } = require("./permit-helpers.cjs");
+const { setup, handle } = require("./permit-fixture.cjs");
 const { startFixture } = require("./chemical-db-fixture.cjs");
 (async () => {
   const fixture = await startFixture(4321, {
     setup,
-    handle: async ({ req, url, db, json }) => {
+    handle: async (context) => {
+      const { req, url, db, json } = context;
       if (url.pathname === "/__test/expire" && req.method === "POST") {
         await db.exec(
           "update wp_contractors set expires_at=now()-interval '1 minute',starts_at=now()-interval '2 days'",
@@ -13,7 +14,7 @@ const { startFixture } = require("./chemical-db-fixture.cjs");
         json(200, { ok: true });
         return true;
       }
-      return false;
+      return handle(context);
     },
   });
   console.log("Work Permit isolated test database on 4321");

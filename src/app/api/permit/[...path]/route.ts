@@ -21,6 +21,7 @@ import {
   canReadPermit,
 } from "@/lib/permit/session";
 import {
+  accountKey,
   jsonBody,
   text,
   uuid,
@@ -211,13 +212,7 @@ async function handle(req: NextRequest, context: Context) {
         return response({ data: results.flat() });
       }
       const b = await jsonBody(req, 4000);
-      const key = text(b.actor_key, "บัญชี", 150);
-      const [table, id] = key.split(":");
-      if (
-        !["company_users", "tools_users", "admin_accounts"].includes(table) ||
-        !uuid.test(id)
-      )
-        throw new AccessError("บัญชีไม่ถูกต้อง", 400);
+      const { key, table, id } = accountKey(b.actor_key);
       const role = text(b.role, "บทบาท", 40);
       if (!["area_owner", "safety", "project_manager", "permit_admin"].includes(role))
         throw new AccessError("บทบาทไม่ถูกต้อง", 400);

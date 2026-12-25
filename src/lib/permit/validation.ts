@@ -4,6 +4,21 @@ import { AMT_V2_SEEDS } from "./amt-forms";
 const stable = (v: unknown): string => JSON.stringify(v, (_, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))) : value);
 export const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// Account ids differ by table: integers in company_users/admin_accounts, uuids in tools_users.
+const ACCOUNT_ID = new Map([
+  ["company_users", /^[1-9]\d{0,8}$/],
+  ["admin_accounts", /^[1-9]\d{0,8}$/],
+  ["tools_users", uuid],
+]);
+/** Splits a signer key such as "company_users:12" and rejects ids the table cannot hold. */
+export function accountKey(v: unknown) {
+  const key = text(v, "บัญชี", 150);
+  const at = key.indexOf(":");
+  const table = key.slice(0, at);
+  const id = key.slice(at + 1);
+  if (!ACCOUNT_ID.get(table)?.test(id)) throw new AccessError("บัญชีไม่ถูกต้อง", 400);
+  return { key, table, id };
+}
 export function text(v: unknown, label: string, max = 2000, required = true) {
   if (
     typeof v !== "string" ||
