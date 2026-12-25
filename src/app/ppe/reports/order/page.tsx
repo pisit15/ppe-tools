@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import type { PPEProduct, PPETransaction, PPEStockSummary, PPEOrderSettings, PPEOrderRemark } from '@/lib/types';
 import {
-  calculateOrderRows, isOrderPeriod, leadTimeDays, monthKey, monthLabelTH, orderDateRange, orderMonths,
+  calculateOrderRows, isOrderPeriod, lastCompleteMonth, leadTimeDays, monthKey, monthLabelTH, orderDateRange, orderMonths,
+  orderPeriodLabel,
 } from '@/lib/ppe-order';
 
 const VIZ = {
@@ -45,7 +46,11 @@ export default function OrderCalculationPage() {
   const [endMonth, setEndMonth] = useState<string>(() => {
     const period = searchParams.get('period');
     const now = new Date();
-    return isOrderPeriod(period) ? period : monthKey(now.getFullYear(), now.getMonth());
+    return isOrderPeriod(period) ? period : lastCompleteMonth(now.getFullYear(), now.getMonth());
+  });
+  const [currentMonth] = useState(() => {
+    const now = new Date();
+    return monthKey(now.getFullYear(), now.getMonth());
   });
   const months = useMemo(() => orderMonths(endMonth), [endMonth]);
 
@@ -399,11 +404,7 @@ export default function OrderCalculationPage() {
             onChange={e => setEndMonth(e.target.value)}
             className="min-h-11 max-w-full rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900"
           >
-            {monthOptions.map(k => {
-              const [y, m] = k.split('-').map(Number);
-              const from = monthKey(y, m - 3);
-              return <option key={k} value={k}>{monthLabelTH(from)} – {monthLabelTH(k)}</option>;
-            })}
+            {monthOptions.map(k => <option key={k} value={k}>{orderPeriodLabel(k, currentMonth)}</option>)}
           </select>
           <button
             onClick={() => setShowSettings(v => !v)}
@@ -537,6 +538,7 @@ export default function OrderCalculationPage() {
         <p className="mt-2">
         แสดงแท็ก “ต้องสั่งซื้อ” เฉพาะรายการที่สั่งซื้อเพิ่มได้ เมื่อ Stock on hand ≤ Re-order point ยกเว้นรายการที่สต็อกและยอดใช้ทั้ง 3 เดือนเป็น 0 ·{' '}
         เรียงรายการที่ต้องสั่งซื้อก่อน แล้วเรียงจำนวน “ต้องสั่ง” จากมากไปน้อย รายการที่ไม่สั่งซื้อเพิ่มอยู่หลังรายการที่สั่งซื้อได้ โดยรายการที่ข้อมูลเป็น 0 ทั้งหมดอยู่ท้ายสุด ·{' '}
+        ช่วงเริ่มต้นใช้ 3 เดือนที่ครบแล้ว ไม่นับเดือนที่ยังไม่จบ ·{' '}
         สูตรตามไฟล์ฝ่ายจัดซื้อ: Safety Stock = เฉลี่ย 3 เดือน × Lead Time · MIN = เฉลี่ย + SS · MAX = (เฉลี่ย × Lead Time) + MIN + SS ·
         AVG. = (MAX + MIN) / 2 · Re-order point = (เฉลี่ย × Lead Time) + SS · ต้องสั่ง = AVG. − Stock on hand ·
         Item Code ราคา และตัวเลือกสั่งซื้อเพิ่มแก้ได้ที่หน้า &quot;จัดการสต็อก&quot;

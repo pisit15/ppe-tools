@@ -17,7 +17,8 @@ const inventory = [
 ];
 
 async function mockDashboard(page) {
-  await page.clock.setFixedTime(new Date('2026-10-23T05:00:00Z'));
+  // Early November: August to October are the last three complete months.
+  await page.clock.setFixedTime(new Date('2026-11-03T05:00:00Z'));
   const state = { failCompany: null, requests: [] };
   await page.route('**/api/**', async route => {
     const request = route.request();
@@ -47,6 +48,7 @@ async function mockDashboard(page) {
       transactions.push(
         { id: 'old-usage', company_id: company, product_id: 'old-zero', transaction_type: 'stock_out', transaction_date: '2026-06-01', quantity: 10, unit: 'ชิ้น', ppe_products: { name: 'สายรัด เคยใช้ก่อนช่วงนี้', type: 'gloves' } },
         { id: 'stock-in', company_id: company, product_id: 'above', transaction_type: 'stock_in', transaction_date: '2026-10-02', quantity: 100, unit: 'ชิ้น', ppe_products: { name: 'แว่นตา สูงกว่าเกณฑ์', type: 'gloves' } },
+        { id: 'running-month', company_id: company, product_id: 'above', transaction_type: 'stock_out', transaction_date: '2026-11-02', quantity: 500, unit: 'ชิ้น', ppe_products: { name: 'แว่นตา สูงกว่าเกณฑ์', type: 'gloves' } },
         { id: 'returned', company_id: company, product_id: 'above', transaction_type: 'return', transaction_date: '2026-10-03', quantity: 100, unit: 'ชิ้น', ppe_products: { name: 'แว่นตา สูงกว่าเกณฑ์', type: 'gloves' } },
       );
     }
@@ -105,7 +107,7 @@ test('dashboard deduplicates stock alerts and its purchase candidates match the 
   )).toBe(true);
   const txRequest = state.requests.find(url => url.pathname === '/api/ppe/transactions');
   expect(txRequest.searchParams.get('start_date')).toBe('2026-08-01');
-  expect(txRequest.searchParams.get('end_date')).toBe('2026-10-31');
+  expect(txRequest.searchParams.get('end_date'), 'Read through the running month for the latest movements').toBe('2026-11-30');
   expect(txRequest.searchParams.get('limit')).toBe('20000');
 
   const orderLink = page.getByRole('link', { name: 'ไปหน้าคำนวณสั่งซื้อ', exact: true });
@@ -160,7 +162,7 @@ test('period changes recalculate usage and company load failures hide stale data
   await expect(page.getByTestId('dashboard-kpi-reorder')).toContainText('0');
   await expect(page.getByTestId('dashboard-kpi-products')).toContainText('8');
   await expect(page.getByTestId('dashboard-kpi-alerts')).toContainText('6');
-  expect(state.requests.some(url => url.pathname === '/api/ppe/transactions' && url.searchParams.get('start_date') === '2026-07-01' && url.searchParams.get('end_date') === '2026-09-30')).toBe(true);
+  expect(state.requests.some(url => url.pathname === '/api/ppe/transactions' && url.searchParams.get('start_date') === '2026-07-01' && url.searchParams.get('end_date') === '2026-11-30')).toBe(true);
   const destination = new URL(await page.getByRole('link', { name: 'ไปหน้าคำนวณสั่งซื้อ', exact: true }).getAttribute('href'), page.url());
   expect(destination.searchParams.get('period')).toBe('2026-09');
 
@@ -177,6 +179,20 @@ test('period changes recalculate usage and company load failures hide stale data
   await filter(page, 'ทั้งหมด').click();
   await expect(actions(page).getByText('สินค้า บริษัทบี', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(actions(page).getByText(inventory[0].name, { exact: true })).toHaveCount(0);
+});
+
+test('early in a month purchasing uses the three complete months, and the running month only when it is picked', async ({ page }) => {
+  await mockDashboard(page);
+  const period = page.getByRole('combobox', { name: 'ช่วงการใช้งาน', exact: true });
+  await expect(period).toHaveValue('2026-10');
+  await expect(period.locator('option:checked')).toHaveText('ส.ค. 69 – ต.ค. 69');
+  await expect(period.locator('option').first()).toHaveText('ก.ย. 69 – พ.ย. 69 (ยังไม่ครบเดือน)');
+  await expect(page.getByTestId('dashboard-kpi-reorder')).toContainText('3');
+  // The latest movements still include the running month although its usage is not counted.
+  const latest = page.getByRole('region', { name: 'ความเคลื่อนไหวล่าสุด', exact: true });
+  await expect(latest.getByText('2 พ.ย.', { exact: true })).toBeVisible();
+  await period.selectOption('2026-11');
+  await expect(page.getByTestId('dashboard-kpi-reorder')).toContainText('4');
 });
 
 test('mobile dashboard stays within the viewport and its navigation opens and closes', async ({ page }) => {

@@ -2,7 +2,7 @@
 // visitor_company_options.line_group_id (set by SHE in /visitor/settings), so company data never
 // leaks into another company's group. Replies are free (no push quota).
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { calculateOrderRows, leadTimeDays, monthKey, monthLabelTH, orderDateRange, orderMonths } from '../ppe-order';
+import { calculateOrderRows, lastCompleteMonth, leadTimeDays, monthLabelTH, orderDateRange, orderMonths } from '../ppe-order';
 import type { PPEOrderSettings, PPEProduct, PPEStockSummary, PPETransaction } from '../types';
 import type { LinkedAccount } from './accounts';
 import { answerAs } from './bot';
@@ -72,7 +72,7 @@ async function pageAll<T>(build: (from: number) => PromiseLike<{ data: unknown[]
 
 async function reorderCard(db: SupabaseClient, scope: GroupScope): Promise<LineMessage> {
   const now = new Date(Date.now() + 7 * 3600 * 1000);
-  const endMonth = monthKey(now.getUTCFullYear(), now.getUTCMonth());
+  const endMonth = lastCompleteMonth(now.getUTCFullYear(), now.getUTCMonth());
   const months = orderMonths(endMonth);
   const { start, end } = orderDateRange(endMonth);
   const c = scope.companyId;

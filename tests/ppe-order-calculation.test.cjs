@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
 }).outputText;
 const helper = new Module(sourcePath, module);
 helper._compile(compiled, sourcePath);
-const { calculateOrderRows, isOrderPeriod, leadTimeDays, monthKey, orderDateRange, orderMonths } = helper.exports;
+const { calculateOrderRows, isOrderPeriod, lastCompleteMonth, leadTimeDays, monthKey, orderDateRange, orderMonths, orderPeriodLabel } = helper.exports;
 const months = ['2026-08', '2026-09', '2026-10'];
 
 function product(id, overrides = {}) {
@@ -96,4 +96,24 @@ test('URL periods must be complete Gregorian months within the supported range',
     assert.equal(isOrderPeriod(value), false, String(value));
   }
   for (const value of ['2000-01', '2026-10', '2100-12']) assert.equal(isOrderPeriod(value), true);
+});
+
+test('purchasing starts from three complete months: the running month is never the default', () => {
+  const window = (y, m) => orderMonths(lastCompleteMonth(y, m - 1));
+  assert.deepEqual(window(2027, 1), ['2026-10', '2026-11', '2026-12'], 'January uses October to December');
+  assert.deepEqual(window(2027, 2), ['2026-11', '2026-12', '2027-01']);
+  assert.deepEqual(window(2027, 3), ['2026-12', '2027-01', '2027-02']);
+  assert.deepEqual(window(2026, 12), ['2026-09', '2026-10', '2026-11'], 'December is not complete until January');
+});
+
+test('at the start of a month the suggested quantity does not fall because the new month is empty', () => {
+  const usage = [movement('glove', 300, '2026-10-05'), movement('glove', 300, '2026-11-05'), movement('glove', 300, '2026-12-05')];
+  const need = months => calculateOrderRows({ products: [product('glove')], stocks: [stock('glove', 100)], transactions: usage, months, leadMonths: 1 })[0].needToOrder;
+  assert.equal(need(orderMonths(lastCompleteMonth(2027, 0))), 800);
+  assert.equal(need(orderMonths('2027-01')), 500, 'Counting the empty January is what used to lower the figure');
+});
+
+test('period labels mark a month that is still running', () => {
+  assert.match(orderPeriodLabel('2026-12', '2026-12'), /ยังไม่ครบเดือน/);
+  assert.doesNotMatch(orderPeriodLabel('2026-11', '2026-12'), /ยังไม่ครบเดือน/);
 });

@@ -34,7 +34,8 @@ const inventory = [
 const expectedCodes = [...qualifying, ...above, stockedWithoutUsage, ...nonReorderable, empty, nonReorderableEmpty].map(item => item.item_code);
 
 async function openReport(page, { savedPurchases } = {}) {
-  await page.clock.setFixedTime(new Date('2026-10-23T05:00:00Z'));
+  // Early November: August to October are the last three complete months.
+  await page.clock.setFixedTime(new Date('2026-11-03T05:00:00Z'));
   await page.route('**/api/**', async route => {
     const request = route.request();
     const url = new URL(request.url());

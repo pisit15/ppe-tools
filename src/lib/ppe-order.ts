@@ -33,10 +33,24 @@ export function isOrderPeriod(value: string | null): value is string {
   return year >= 2000 && year <= 2100;
 }
 
+/**
+ * Purchasing rule: usage is averaged over three complete months, so the month still running is never
+ * the default end month (any day of January gives October to December).
+ */
+export function lastCompleteMonth(y: number, m0: number): string {
+  return monthKey(y, m0 - 1);
+}
+
 /** The selected end month is included in the three-month usage window. */
 export function orderMonths(endMonth: string): [string, string, string] {
   const [y, m] = endMonth.split('-').map(Number);
   return [monthKey(y, m - 3), monthKey(y, m - 2), monthKey(y, m - 1)];
+}
+
+/** Label for the period pickers. The running month holds only part of its usage, so it says so. */
+export function orderPeriodLabel(endMonth: string, currentMonth: string): string {
+  const label = `${monthLabelTH(orderMonths(endMonth)[0])} – ${monthLabelTH(endMonth)}`;
+  return endMonth >= currentMonth ? `${label} (ยังไม่ครบเดือน)` : label;
 }
 
 export function orderDateRange(endMonth: string): { start: string; end: string } {

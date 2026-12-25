@@ -9,7 +9,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Package, RefreshCw, Search, ShoppingCart } from 'lucide-react';
 import type { PPEOrderSettings, PPEProduct, PPEStockSummary, PPETransaction } from '@/lib/types';
 import { PPE_TYPES, TRANSACTION_TYPES, UNIT_TYPES } from '@/lib/constants';
-import { calculateOrderRows, leadTimeDays, monthKey, monthLabelTH, orderDateRange, orderMonths, type OrderRow } from '@/lib/ppe-order';
+import { calculateOrderRows, lastCompleteMonth, leadTimeDays, monthKey, orderDateRange, orderMonths, orderPeriodLabel, type OrderRow } from '@/lib/ppe-order';
 
 type FeedTransaction = PPETransaction & { ppe_products?: { name: string; type: string } | null };
 type DashboardData = {
@@ -40,9 +40,13 @@ export default function PPEDashboard() {
   const isAdmin = user?.role === 'admin';
   const companyId = isAdmin ? searchParams.get('company_id') || 'all' : user?.companyId || '';
   const isAggregate = companyId === 'all' || companyId === 'admin';
-  const [endMonth, setEndMonth] = useState(() => {
+  const [currentMonth] = useState(() => {
     const now = new Date();
     return monthKey(now.getFullYear(), now.getMonth());
+  });
+  const [endMonth, setEndMonth] = useState(() => {
+    const now = new Date();
+    return lastCompleteMonth(now.getFullYear(), now.getMonth());
   });
   const [companyMap, setCompanyMap] = useState<Record<string, string>>({});
   const [data, setData] = useState<DashboardData | null>(null);
@@ -74,7 +78,9 @@ export default function PPEDashboard() {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    const { start, end } = orderDateRange(endMonth);
+    const { start } = orderDateRange(endMonth);
+    // Read through the running month so the latest movements stay current; usage counts only the selected months.
+    const { end } = orderDateRange(currentMonth);
     const query = new URLSearchParams({ company_id: companyId });
     const txQuery = new URLSearchParams({ company_id: companyId, limit: '20000', start_date: start, end_date: end });
     async function read(path: string) {
@@ -96,7 +102,7 @@ export default function PPEDashboard() {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [companyId, endMonth, requestKey, refresh, isAggregate]);
+  }, [companyId, endMonth, currentMonth, requestKey, refresh, isAggregate]);
 
   const current = data?.key === requestKey ? data : null;
   const failed = error?.key === requestKey ? error : null;
@@ -156,7 +162,7 @@ export default function PPEDashboard() {
 
       {isAggregate ? <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7"><h2 className="text-lg font-bold">เลือกบริษัทเพื่อดูภาพรวม PPE</h2><p className="mt-2 text-sm leading-6 text-slate-500">ยอดแจ้งเตือนและรายการสั่งซื้อจะคำนวณจากสต็อก การใช้งาน และระยะเวลาจัดหาของบริษัทที่เลือก</p><div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">{Object.entries(companyMap).map(([id, name]) => <Link key={id} href={`/ppe?company_id=${encodeURIComponent(id)}`} className="flex min-h-14 items-center justify-between gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-blue-800 hover:border-blue-300 hover:bg-blue-50"><span>{name}</span><ArrowRight size={16} className="shrink-0" aria-hidden="true" /></Link>)}</div><p className="mt-4 text-xs text-slate-500">สามารถเปลี่ยนบริษัทได้จากเมนูหลัก</p></section> : <>
       <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 lg:flex-row lg:items-center">
-        <label className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium">ช่วงการใช้งาน</span><select aria-label="ช่วงการใช้งาน" value={endMonth} onChange={event => { setEndMonth(event.target.value); setPage(1); }} className="min-h-10 max-w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-sm focus:outline-blue-600">{monthOptions.map(key => <option key={key} value={key}>{monthLabelTH(orderMonths(key)[0])} – {monthLabelTH(key)}</option>)}</select><span className="text-xs text-slate-500">ยอดคงเหลือปัจจุบัน · การใช้ย้อนหลัง 3 เดือน</span></label>
+        <label className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium">ช่วงการใช้งาน</span><select aria-label="ช่วงการใช้งาน" value={endMonth} onChange={event => { setEndMonth(event.target.value); setPage(1); }} className="min-h-10 max-w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-sm focus:outline-blue-600">{monthOptions.map(key => <option key={key} value={key}>{orderPeriodLabel(key, currentMonth)}</option>)}</select><span className="text-xs text-slate-500">ยอดคงเหลือปัจจุบัน · การใช้ย้อนหลัง 3 เดือน</span></label>
         <div className="flex items-center gap-2 text-xs text-slate-500"><Clock3 size={13} aria-hidden="true" /><span>{busy ? 'กำลังอัปเดตข้อมูล…' : failed ? 'ยังไม่ได้รับข้อมูลล่าสุด' : `อัปเดต ${current?.fetchedAt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`}</span><button type="button" aria-label="อัปเดตข้อมูล" disabled={busy} onClick={() => setRefresh(value => value + 1)} className="flex size-10 items-center justify-center rounded-lg hover:bg-slate-100 disabled:opacity-40"><RefreshCw size={15} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} /></button></div>
       </div>
 
@@ -185,7 +191,7 @@ export default function PPEDashboard() {
 
         <div className="grid gap-5 xl:grid-cols-2">
           <section aria-labelledby="category-heading" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><h2 id="category-heading" className="font-bold">จำนวนรายการสินค้า แยกตามประเภท</h2><p className="mt-1 text-xs text-slate-500">นับรายการสินค้าที่ใช้งาน · หน่วย: รายการ</p><div className="mt-5 space-y-3">{categories.length ? categories.map(item => <div key={item.type} className="grid grid-cols-[6rem_1fr_2rem] items-center gap-3 text-xs"><span className="text-slate-600">{typeLabel(item.type)}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true"><div className="h-full rounded-full bg-blue-500" style={{ width: `${item.count / Math.max(categories[0].count, 1) * 100}%` }} /></div><span className="text-right font-semibold tabular-nums">{format(item.count)}</span></div>) : <p className="py-6 text-center text-sm text-slate-500">ยังไม่มีรายการสินค้า</p>}</div></section>
-          <section aria-labelledby="recent-heading" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><h2 id="recent-heading" className="font-bold">ความเคลื่อนไหวล่าสุด</h2><Link href={`/ppe/history?${companyQuery}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 text-xs font-medium text-blue-700">ดูประวัติทั้งหมด<ArrowRight size={14} aria-hidden="true" /></Link></div><p className="mb-2 text-xs text-slate-500">5 รายการล่าสุดในช่วง {monthLabelTH(months[0])} – {monthLabelTH(endMonth)}</p><div className="divide-y divide-slate-100">{recent.length ? recent.map(transaction => <div key={transaction.id} className="flex items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-medium">{transaction.ppe_products?.name || current?.products.find(product => product.id === transaction.product_id)?.name || 'รายการสินค้า'}</p><p className="mt-1 text-xs text-slate-500">{new Date(`${transaction.transaction_date.slice(0, 10)}T12:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}{transaction.employee_name ? ` · ${transaction.employee_name}` : ''}</p></div><div className="shrink-0 text-right"><p className="text-xs text-slate-600">{TRANSACTION_TYPES.find(type => type.value === transaction.transaction_type)?.label || transaction.transaction_type}</p><p className="mt-1 text-sm font-semibold tabular-nums">{format(transaction.quantity)} <span className="text-xs font-normal text-slate-500">{unitLabel(transaction.unit || '')}</span></p></div></div>) : <p className="py-10 text-center text-sm text-slate-500">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</p>}</div></section>
+          <section aria-labelledby="recent-heading" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><h2 id="recent-heading" className="font-bold">ความเคลื่อนไหวล่าสุด</h2><Link href={`/ppe/history?${companyQuery}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 text-xs font-medium text-blue-700">ดูประวัติทั้งหมด<ArrowRight size={14} aria-hidden="true" /></Link></div><p className="mb-2 text-xs text-slate-500">5 รายการล่าสุด</p><div className="divide-y divide-slate-100">{recent.length ? recent.map(transaction => <div key={transaction.id} className="flex items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-medium">{transaction.ppe_products?.name || current?.products.find(product => product.id === transaction.product_id)?.name || 'รายการสินค้า'}</p><p className="mt-1 text-xs text-slate-500">{new Date(`${transaction.transaction_date.slice(0, 10)}T12:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}{transaction.employee_name ? ` · ${transaction.employee_name}` : ''}</p></div><div className="shrink-0 text-right"><p className="text-xs text-slate-600">{TRANSACTION_TYPES.find(type => type.value === transaction.transaction_type)?.label || transaction.transaction_type}</p><p className="mt-1 text-sm font-semibold tabular-nums">{format(transaction.quantity)} <span className="text-xs font-normal text-slate-500">{unitLabel(transaction.unit || '')}</span></p></div></div>) : <p className="py-10 text-center text-sm text-slate-500">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</p>}</div></section>
         </div>
       </>}
       </>}
