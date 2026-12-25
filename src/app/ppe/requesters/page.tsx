@@ -46,7 +46,7 @@ export default function PPERequestersPage() {
     finally { setBusy(false); }
   }
   if (user?.ppeRole === 'requester') return <p>เฉพาะผู้ดูแล PPE</p>;
-  if (!company || company === 'all') return <p className="rounded-xl border bg-white p-6 text-slate-900">เลือกบริษัทจากเมนูด้านซ้ายก่อนสร้างผู้ใช้งาน PPE</p>;
+  if (!company || company === 'all') return <p className="rounded-xl border bg-white p-6 text-slate-900">เลือกบริษัทจากเมนูก่อนสร้างผู้ใช้งาน PPE</p>;
   return <div className="min-w-0 space-y-5 text-slate-900">
     <header><h1 className="text-2xl font-bold">ผู้ใช้งาน PPE</h1><p className="mt-1 text-sm text-slate-500">สร้างบัญชีดูอุปกรณ์ ขอเบิก และยืนยันรับ เฉพาะบริษัท {company.toUpperCase()}</p></header>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}

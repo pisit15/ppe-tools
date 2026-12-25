@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import Sidebar from '@/components/Sidebar';
+import PPEMenu from '@/components/PPEMenu';
+import PPEPageTabs from '@/components/ppe/PPEPageTabs';
 import { useAuth } from '@/components/AuthProvider';
 import PPELoginPage from '@/components/PPELoginPage';
 import ModuleAccessDenied from '@/components/ModuleAccessDenied';
@@ -37,10 +38,11 @@ export default function PPELayout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen min-w-0 flex-col bg-gray-50 md:flex-row">
-      <Sidebar mode="ppe" />
-      <main id="ppe-main-content" className="min-w-0 flex-1">
-        <div className="min-w-0 p-3 sm:p-5 lg:p-6">{children}</div>
+    <div className={`flex min-h-screen min-w-0 flex-col md:flex-row ${pathname === '/ppe' ? 'bg-white' : 'bg-gray-50'}`}>
+      <PPEMenu />
+      {/* On phones the tab bar covers the bottom of the page. */}
+      <main id="ppe-main-content" className={`min-w-0 flex-1 ${user.ppeRole === 'requester' ? '' : 'pb-20 md:pb-0'}`}>
+        <div className="min-w-0 p-3 sm:p-5 lg:p-6"><PPEPageTabs />{children}</div>
       </main>
     </div>
   );

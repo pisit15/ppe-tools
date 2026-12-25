@@ -31,6 +31,8 @@ export default function StockInPage() {
   const searchParams = useSearchParams();
   const isAdmin = user?.role === 'admin';
   const urlCompanyId = searchParams.get('company_id');
+  // Set by the stock page, so that the form opens with that product chosen.
+  const productId = searchParams.get('product_id');
   const companyId = isAdmin
     ? (urlCompanyId || 'all')
     : (user?.companyId || '');
@@ -67,6 +69,10 @@ export default function StockInPage() {
       fetch(`/api/ppe/transactions?company_id=${companyId}&limit=100`).then(r => r.json()),
     ]).then(([prodData, empData, txData]) => {
       if (prodData.data) setProducts(prodData.data);
+      const chosen = (prodData.data as PPEProduct[] | undefined)?.find(p => p.id === productId && p.is_active !== false);
+      // Also clears a product of the company that was open before.
+      setFormData(f => ({ ...f, product_id: chosen?.id || '', unit: chosen?.unit || '' }));
+      setProductSearch(chosen?.name || '');
       if (empData.data) setEmployees(empData.data);
       if (txData.data) {
         setAllRecentRaw(txData.data || []);
@@ -86,7 +92,7 @@ export default function StockInPage() {
         setRecentTx(recent);
       }
     }).catch(console.error).finally(() => setIsLoading(false));
-  }, [companyId]);
+  }, [companyId, productId]);
 
   // Close dropdown on outside click
   useEffect(() => {

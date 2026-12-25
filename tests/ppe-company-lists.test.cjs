@@ -38,7 +38,7 @@ function database(tables, { failOnRequest } = {}) {
       const query = {
         select(columns, options) { counted = options?.count === 'exact'; return query; },
         eq(column, value) { filters.push([column, value]); return query; },
-        order(column) { sort.push(column); return query; },
+        order(column, options) { sort.push([column, options?.ascending === false ? -1 : 1]); return query; },
         range(start, end) { from = start; to = end; return query; },
         then(resolve, reject) {
           requests.push({ table, from });
@@ -48,8 +48,8 @@ function database(tables, { failOnRequest } = {}) {
             : { count: counted ? matching.length : null, data: matching
               .map(row => ({ row, tie: Math.random() }))
               .sort((a, b) => {
-                for (const column of sort) {
-                  if (a.row[column] !== b.row[column]) return a.row[column] < b.row[column] ? -1 : 1;
+                for (const [column, direction] of sort) {
+                  if (a.row[column] !== b.row[column]) return a.row[column] < b.row[column] ? -direction : direction;
                 }
                 return a.tie - b.tie;
               })
@@ -68,6 +68,7 @@ function routes(db) {
   return {
     products: load('src/app/api/ppe/products/route.ts', shared).GET,
     remarks: load('src/app/api/ppe/order-remarks/route.ts', shared).GET,
+    transactions: load('src/app/api/ppe/transactions/route.ts', { ...shared, '@/lib/ppe-access': {}, '@/lib/toolsSession': {} }).GET,
     stock: load('src/app/api/ppe/stock/route.ts', {
       ...shared,
       '@/lib/ppe-access': { requirePPEActor: async () => ({ isAdmin: true }) },
@@ -149,6 +150,17 @@ test('a failure on a later page reports an error instead of a shorter list', asy
     assert.equal(status, 500);
     assert.equal(body.data, undefined);
   }
+});
+
+test('movements of the same day are each read once across pages, newest first', async () => {
+  const movements = Array.from({ length: 2500 }, (_, index) => ({
+    id: `m${index}`, company_id: 'c01', transaction_date: `2026-12-0${1 + index % 3}`, created_at: `2026-12-0${1 + index % 3}T0${index % 9}`,
+  }));
+  const { status, body } = await read(routes(database({ ppe_transactions: movements })).transactions, 'c01', FULL);
+  assert.equal(status, 200);
+  assert.equal(new Set(body.data.map(row => row.id)).size, movements.length);
+  assert.equal(body.data.length, movements.length);
+  assert.deepEqual([body.data[0].created_at, body.data.at(-1).created_at], ['2026-12-03T08', '2026-12-01T00']);
 });
 
 test('low and out of stock filters look at every row', async () => {

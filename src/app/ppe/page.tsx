@@ -2,199 +2,334 @@
 
 export const dynamic = 'force-dynamic';
 
-import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/AuthProvider';
-import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Package, RefreshCw, Search, ShoppingCart } from 'lucide-react';
-import type { PPEOrderSettings, PPEProduct, PPEStockSummary, PPETransaction } from '@/lib/types';
-import { PPE_TYPES, TRANSACTION_TYPES, UNIT_TYPES } from '@/lib/constants';
-import { calculateOrderRows, lastCompleteMonth, leadTimeDays, monthKey, orderDateRange, orderMonths, orderPeriodLabel, type OrderRow } from '@/lib/ppe-order';
+import { refreshMenuCounts } from '@/components/PPEMenu';
+import { button, input, PILE, press, primary, useMedia } from '@/components/ppe/stock/look';
+import StockItemPanel, { draftOf, ProductFields, valuesOf, type ProductChanges } from '@/components/ppe/stock/StockItemPanel';
+import { needOf, StockList, stockOf, StockTable, type Sort, type SortKey } from '@/components/ppe/stock/StockRows';
+import StockStatus, { type Shown } from '@/components/ppe/stock/StockStatus';
+import { dayText, numberText, periodText, type StockContext } from '@/components/ppe/stock/text';
+import { useCompanyNames } from '@/components/useCompanyNames';
+import { PPE_TYPES } from '@/lib/constants';
+import { lastCompleteMonth, leadTimeDays, monthKey, orderMonths, orderPeriodLabel } from '@/lib/ppe-order';
+import { buildStockItems, dayISO, dayNumber, groupModels, runOutWeek, stockRows, TO_ORDER, type StockItem, type StockRow } from '@/lib/ppe-stock';
+import type { PPEOrderRemark, PPEOrderSettings, PPEProduct, PPEStockSummary, PPETransaction } from '@/lib/types';
 
-type FeedTransaction = PPETransaction & { ppe_products?: { name: string; type: string } | null };
-type DashboardData = {
-  key: string;
-  products: PPEProduct[];
-  stocks: PPEStockSummary[];
-  transactions: FeedTransaction[];
-  settings: PPEOrderSettings | null;
-  fetchedAt: Date;
-};
-type Filter = 'reorder' | 'alerts' | 'no-reorder' | 'unused' | 'all';
-const PAGE_SIZE = 8;
-const format = (value: number) => value.toLocaleString('th-TH', { maximumFractionDigits: 2 });
-const unitLabel = (unit: string) => UNIT_TYPES.find(item => item.value === unit)?.label || unit;
-const typeLabel = (type: string) => PPE_TYPES.find(item => item.value === type)?.label || type;
+const ALL_ROWS = '20000';
+const FIRST_ROWS = 24;
+const MORE_ROWS = 200;
+/** Each product is saved on its own, so one press never changes more than this many. */
+const MOST_AT_ONCE = 200;
 
-function StockStatus({ row, unused }: { row: OrderRow; unused: boolean }) {
-  if (!row.canReorder) return <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">ไม่สั่งซื้อเพิ่ม</span>;
-  if (unused) return <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-500">ยังไม่เคยเคลื่อนไหว</span>;
-  if (row.requiresOrder) return <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-800"><ShoppingCart size={12} aria-hidden="true" />ต้องสั่งซื้อ</span>;
-  if (row.isEmpty) return <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">ไม่มียอดใช้ในช่วงนี้</span>;
-  return <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-800">ยังไม่ถึงจุดสั่งซื้อ</span>;
+type Catalogue = { products: PPEProduct[]; stocks: PPEStockSummary[]; settings: PPEOrderSettings | null };
+type Movements = { endMonth: string; transactions: PPETransaction[]; remarks: PPEOrderRemark[] };
+type Toast = { text: string; failed?: boolean; undo?: () => void };
+/** What the list shows. A search looks through every active product, except among the switched-off ones. */
+type View = { shown: Shown; week: number; query: string; type: string; sort: Sort | null; limit: number };
+
+async function read<T>(path: string, query: Record<string, string>, signal: AbortSignal): Promise<T> {
+  const response = await fetch(`${path}?${new URLSearchParams(query)}`, { cache: 'no-store', signal });
+  const payload = await response.json();
+  if (!response.ok || payload.error || !Object.hasOwn(payload, 'data')) throw new Error(`Unable to read ${path}`);
+  return payload.data as T;
 }
 
-export default function PPEDashboard() {
+export default function PPEStockPage() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
-  const isAdmin = user?.role === 'admin';
-  const companyId = isAdmin ? searchParams.get('company_id') || 'all' : user?.companyId || '';
-  const isAggregate = companyId === 'all' || companyId === 'admin';
-  const [currentMonth] = useState(() => {
+  const company = (user?.role === 'admin' ? searchParams.get('company_id') || 'all' : user?.companyId) || '';
+  if (!company) return <p role="status" className="py-16 text-center text-sm text-[#5B6470]">กำลังโหลดข้อมูลผู้ใช้งาน…</p>;
+  return <Stock key={company} company={company === 'admin' ? 'all' : company} ownName={user?.companyId === company ? user.companyName : ''} />;
+}
+
+function Stock({ company, ownName }: { company: string; ownName: string }) {
+  const everyCompany = company === 'all';
+  const names = useCompanyNames(!ownName);
+  const nameOf = (id: string) => names?.(id) || id.toUpperCase();
+  const wide = useMedia('(min-width: 768px)');
+  const beside = useMedia('(min-width: 1280px)');
+  const [clock] = useState(() => {
     const now = new Date();
-    return monthKey(now.getFullYear(), now.getMonth());
+    const [year, month] = [now.getFullYear(), now.getMonth()];
+    return {
+      today: dayNumber(`${monthKey(year, month)}-${String(now.getDate()).padStart(2, '0')}`),
+      month: monthKey(year, month), complete: lastCompleteMonth(year, month),
+      monthly: Array.from({ length: 6 }, (_, index) => monthKey(year, month - 5 + index)),
+      choices: Array.from({ length: 18 }, (_, index) => monthKey(year, month - index)),
+    };
   });
-  const [endMonth, setEndMonth] = useState(() => {
-    const now = new Date();
-    return lastCompleteMonth(now.getFullYear(), now.getMonth());
-  });
-  const [companyMap, setCompanyMap] = useState<Record<string, string>>({});
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [error, setError] = useState<{ key: string; message: string } | null>(null);
-  const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<Filter>('reorder');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const requestKey = `${companyId}:${endMonth}`;
+  const [endMonth, setEndMonth] = useState(clock.complete);
   const months = useMemo(() => orderMonths(endMonth), [endMonth]);
-  const companyName = isAggregate ? 'ทุกบริษัท' : companyMap[companyId] || (user?.companyId === companyId ? user.companyName : '') || companyId.toUpperCase();
-  const companyQuery = new URLSearchParams({ company_id: companyId }).toString();
-  const orderHref = `/ppe/reports/order?${new URLSearchParams({ company_id: companyId, period: endMonth, only_need: '1' })}`;
+  const firstDay = `${months[0] < clock.monthly[0] ? months[0] : clock.monthly[0]}-01`;
 
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [movements, setMovements] = useState<Movements | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!isAdmin) return;
     const controller = new AbortController();
-    fetch('/api/companies', { signal: controller.signal }).then(async response => {
-      if (!response.ok) return;
-      const payload = await response.json();
-      if (!controller.signal.aborted) setCompanyMap(Object.fromEntries((payload.data || []).map((company: { company_id: string; company_name: string }) => [company.company_id, company.company_name])));
-    }).catch(() => {});
-    return () => controller.abort();
-  }, [isAdmin]);
-
-  useEffect(() => {
-    if (!companyId || isAggregate) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    const { start } = orderDateRange(endMonth);
-    // Read through the running month so the latest movements stay current; usage counts only the selected months.
-    const { end } = orderDateRange(currentMonth);
-    const query = new URLSearchParams({ company_id: companyId });
-    const txQuery = new URLSearchParams({ company_id: companyId, limit: '20000', start_date: start, end_date: end });
-    async function read(path: string) {
-      const response = await fetch(path, { signal: controller.signal, cache: 'no-store' });
-      if (!response.ok) throw new Error('โหลดข้อมูลไม่สำเร็จ');
-      const payload = await response.json();
-      if (payload.error || !Object.hasOwn(payload, 'data')) throw new Error('โหลดข้อมูลไม่สำเร็จ');
-      return payload.data;
-    }
+    const query = { company_id: company };
     Promise.all([
-      read(`/api/ppe/products?${query}`), read(`/api/ppe/stock?${query}`),
-      read(`/api/ppe/transactions?${txQuery}`), read(`/api/ppe/order-settings?${query}`),
-    ]).then(([products, stocks, transactions, settings]) => {
-      if (!Array.isArray(products) || !Array.isArray(stocks) || !Array.isArray(transactions)) throw new Error('โหลดข้อมูลไม่สำเร็จ');
-      if (!controller.signal.aborted) setData({ key: requestKey, products, stocks, transactions, settings, fetchedAt: new Date() });
-    }).catch(() => {
-      if (!controller.signal.aborted) setError({ key: requestKey, message: 'โหลดข้อมูลไม่สำเร็จ' });
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
+      read<PPEProduct[]>('/api/ppe/products', { ...query, limit: ALL_ROWS }, controller.signal),
+      read<PPEStockSummary[]>('/api/ppe/stock', { ...query, limit: ALL_ROWS }, controller.signal),
+      read<PPEOrderSettings | null>('/api/ppe/order-settings', query, controller.signal),
+    ]).then(([products, stocks, settings]) => setCatalogue({ products, stocks, settings }))
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [companyId, endMonth, currentMonth, requestKey, refresh, isAggregate]);
+  }, [company, attempt]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = { company_id: company };
+    Promise.all([
+      read<PPETransaction[]>('/api/ppe/transactions', { ...query, limit: ALL_ROWS, start_date: firstDay }, controller.signal),
+      read<PPEOrderRemark[]>('/api/ppe/order-remarks', { ...query, period: endMonth }, controller.signal),
+    ]).then(([transactions, remarks]) => setMovements({ endMonth, transactions, remarks }))
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [company, endMonth, firstDay, attempt]);
 
-  const current = data?.key === requestKey ? data : null;
-  const failed = error?.key === requestKey ? error : null;
-  const busy = loading || (!current && !failed);
-  const rows = useMemo(() => current ? calculateOrderRows({ products: current.products, stocks: current.stocks, transactions: current.transactions, months, leadMonths: leadTimeDays(current.settings) / 30 }) : [], [current, months]);
-  const stockMap = useMemo(() => new Map(current?.stocks.map(stock => [stock.product_id, stock])), [current]);
-  const unusedIds = useMemo(() => new Set(rows.filter(row => {
-    const stock = stockMap.get(row.product.id);
-    return row.stockOnHand === 0 && row.usage.every(quantity => quantity === 0) && (stock?.total_in ?? 0) === 0 && (stock?.total_out ?? 0) === 0;
-  }).map(row => row.product.id)), [rows, stockMap]);
-  // These two stock-health groups are mutually exclusive; a product is counted once.
-  const emptyRows = rows.filter(row => row.stockOnHand <= 0);
-  const lowRows = rows.filter(row => row.stockOnHand > 0 && row.stockOnHand < row.product.min_stock);
-  const alertIds = new Set([...emptyRows, ...lowRows].map(row => row.product.id));
-  const reorderCount = rows.filter(row => row.requiresOrder).length;
-  const noReorderCount = rows.filter(row => !row.canReorder).length;
-  const filters: { id: Filter; label: string; count: number }[] = [
-    { id: 'reorder', label: 'ต้องสั่งซื้อ', count: reorderCount },
-    { id: 'alerts', label: 'แจ้งเตือนสต็อก', count: alertIds.size },
-    { id: 'no-reorder', label: 'ไม่สั่งซื้อเพิ่ม', count: noReorderCount },
-    { id: 'unused', label: 'ยังไม่เคยเคลื่อนไหว', count: unusedIds.size },
-    { id: 'all', label: 'ทั้งหมด', count: rows.length },
-  ];
-  const filtered = rows.filter(row => {
-    const matches = filter === 'all' || filter === 'reorder' && row.requiresOrder || filter === 'alerts' && alertIds.has(row.product.id) || filter === 'no-reorder' && !row.canReorder || filter === 'unused' && unusedIds.has(row.product.id);
-    const term = search.trim().toLocaleLowerCase();
-    return matches && (!term || row.product.name.toLocaleLowerCase().includes(term) || row.product.item_code?.toLocaleLowerCase().includes(term));
-  }).sort((a, b) => Number(unusedIds.has(a.product.id)) - Number(unusedIds.has(b.product.id)));
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const categories = useMemo(() => {
-    const counts = new Map<string, number>();
-    rows.forEach(row => counts.set(row.product.type, (counts.get(row.product.type) || 0) + 1));
-    return Array.from(counts, ([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
-  }, [rows]);
-  const recent = useMemo(() => current ? [...current.transactions].sort((a, b) => b.transaction_date.localeCompare(a.transaction_date) || (b.created_at || '').localeCompare(a.created_at || '')).slice(0, 5) : [], [current]);
-  function selectFilter(next: Filter) { setFilter(next); setSearch(''); setPage(1); }
-  const monthOptions = useMemo(() => {
-    const now = new Date();
-    return Array.from({ length: 18 }, (_, i) => monthKey(now.getFullYear(), now.getMonth() - i));
+  const leadDays = leadTimeDays(catalogue?.settings || null);
+  const ready = catalogue && movements?.endMonth === endMonth;
+  const items = useMemo(() => ready ? buildStockItems({ ...catalogue, transactions: movements.transactions, remarks: movements.remarks, months, monthly: clock.monthly, leadDays }) : [], [ready, catalogue, movements, months, clock, leadDays]);
+  const active = useMemo(() => items.filter(item => item.pile !== 'off'), [items]);
+  const off = useMemo(() => items.filter(item => item.pile === 'off'), [items]);
+  const models = useMemo(() => ({ active: groupModels(active), off: groupModels(off) }), [active, off]);
+  const movementsOf = useMemo(() => {
+    const map = new Map<string, PPETransaction[]>();
+    movements?.transactions.forEach(row => map.set(row.product_id, [...(map.get(row.product_id) || []), row]));
+    return map;
+  }, [movements]);
+  const context: StockContext = {
+    today: clock.today, leadDays, endMonth, period: periodText(endMonth), monthly: clock.monthly, firstDay,
+    companyName: everyCompany ? nameOf : undefined,
+  };
+
+  const [chosen, setChosen] = useState<Partial<View>>({});
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [openId, setOpenId] = useState('');
+  const [adding, setAdding] = useState(false);
+  const needs = active.some(item => TO_ORDER.includes(item.pile));
+  const view: View = { shown: needs ? 'need' : 'rest', week: -1, query: '', type: '', sort: null, limit: FIRST_ROWS, ...chosen };
+  const show = (change: Partial<View>) => {
+    setChosen({ shown: view.shown, ...change });
+    setPicked(new Set());
+    setOpenId('');
+  };
+  const query = view.query.trim().toLocaleLowerCase();
+  const among = view.shown === 'off' ? off : active;
+  const matches = (item: StockItem) => `${item.name} ${item.product.item_code || ''} ${typeText(item.product.type)} ${everyCompany ? nameOf(item.companyId) : ''}`.toLocaleLowerCase().includes(query);
+  const found = among.filter(item => {
+    if (query) return matches(item);
+    if (view.shown === 'off') return true;
+    if (view.week >= 0) return runOutWeek(item) === view.week;
+    if (view.shown === 'need') return TO_ORDER.includes(item.pile);
+    if (view.shown === 'rest') return !TO_ORDER.includes(item.pile);
+    return item.pile === view.shown;
+  });
+  const types = PPE_TYPES.map(type => ({ ...type, count: found.filter(item => item.product.type === type.value).length })).filter(type => type.count).sort((a, b) => b.count - a.count);
+  const listed = view.type ? found.filter(item => item.product.type === view.type) : found;
+  const rows = sortRows(stockRows(view.shown === 'off' ? models.off : models.active, new Set(listed.map(item => item.id))), view.sort);
+  const offCount = query ? off.filter(matches).length : off.length;
+  const title = `${query ? `${view.shown === 'off' ? 'ปิดใช้งานแล้ว ' : ''}ค้นหา “${view.query.trim()}”`
+    : view.shown === 'off' ? 'ปิดใช้งานแล้ว' : view.week >= 0 ? `หมดในสัปดาห์ ${dayText(clock.today + view.week * 7, clock.today)}`
+    : view.shown === 'need' ? 'ต้องสั่ง' : view.shown === 'rest' ? 'ยังไม่ต้องสั่ง' : PILE[view.shown].label} ${numberText(listed.length)} รายการ${rows.length < listed.length ? ` ใน ${numberText(rows.length)} รุ่น` : ''}`;
+  const more = rows.length - view.limit;
+  const pickedItems = rows.filter(row => picked.has(row.model.key)).flatMap(row => row.hits);
+
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), toast.undo ? 10000 : 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  /** Saves each product on its own and shows the ones that were saved. Returns the ids that failed. */
+  const saveProducts = useCallback(async (changes: { id: string; values: ProductChanges }[]): Promise<Set<string>> => {
+    const saved = new Map<string, ProductChanges>();
+    const waiting = [...changes];
+    setSaving(true);
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let next = waiting.shift(); next; next = waiting.shift()) {
+        const { id, values } = next;
+        try {
+          const response = await fetch('/api/ppe/products', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...values }) });
+          if (response.ok) saved.set(id, values);
+        } catch { /* counted as failed below */ }
+      }
+    }));
+    setSaving(false);
+    setCatalogue(current => current && { ...current, products: current.products.map(product => saved.has(product.id) ? { ...product, ...saved.get(product.id) } : product) });
+    if (saved.size) refreshMenuCounts();
+    return new Set(changes.map(change => change.id).filter(id => !saved.has(id)));
   }, []);
 
+  /** Changes one setting of several products at once, and offers to take it back. */
+  async function change(list: StockItem[], values: ProductChanges, done: (count: string) => string) {
+    const before = list.map(({ product }) => ({ id: product.id, values: Object.fromEntries(Object.keys(values).map(key => [key, key === 'can_reorder' ? product.can_reorder !== false : key === 'is_active' ? product.is_active !== false : product[key as keyof PPEProduct]])) as ProductChanges }));
+    const failures = await saveProducts(list.map(item => ({ id: item.id, values })));
+    const saved = before.filter(entry => !failures.has(entry.id));
+    setPicked(new Set());
+    if (!saved.length) { setToast({ text: 'บันทึกไม่สำเร็จ กรุณาลองใหม่', failed: true }); return false; }
+    setToast({
+      text: `${done(`${numberText(saved.length)} รายการ`)}${failures.size ? ` อีก ${numberText(failures.size)} รายการบันทึกไม่สำเร็จ` : ''}`, failed: failures.size > 0,
+      undo: async () => {
+        setToast(null);
+        const kept = await saveProducts(saved);
+        setToast(kept.size ? { text: `เลิกทำไม่สำเร็จ ${numberText(kept.size)} รายการ`, failed: true } : { text: 'กลับเป็นเหมือนเดิมแล้ว' });
+      },
+    });
+    return true;
+  }
+  const switchOff = (list: StockItem[]) => change(list, { is_active: false }, count => `ปิดใช้งานแล้ว ${count} ประวัติเดิมยังอยู่`);
+  const switchOn = (list: StockItem[]) => change(list, { is_active: true }, count => `เปิดใช้งานแล้ว ${count}`);
+  async function saveItem(item: StockItem, values: ProductChanges): Promise<boolean> {
+    if (values.is_active !== undefined) {
+      const saved = await (values.is_active ? switchOn : switchOff)([item]);
+      if (saved) setOpenId('');
+      return saved;
+    }
+    const saved = !(await saveProducts([{ id: item.id, values }])).size;
+    setToast(saved ? { text: `บันทึก “${values.name || item.name}” แล้ว` } : { text: 'บันทึกไม่สำเร็จ กรุณาลองใหม่', failed: true });
+    return saved;
+  }
+  function added(product: PPEProduct) {
+    setCatalogue(current => current && { ...current, products: [...current.products, product] });
+    setAdding(false);
+    show({ shown: 'rest', query: product.name });
+    setOpenId(product.id);
+    setToast({ text: `เพิ่ม “${product.name}” แล้ว` });
+    refreshMenuCounts();
+  }
+
+  const openItem = items.find(item => item.id === openId);
+  const openModel = openItem && [...models.active, ...models.off].find(model => model.items.some(item => item.id === openId));
+  const panel = openItem && openModel && (
+    <StockItemPanel key={openModel.key} item={openItem} model={openModel} movements={movementsOf.get(openId) || []} context={context}
+      onOpen={setOpenId} onSave={saveItem} onClose={() => setOpenId('')} inRow={!beside} withSizes={beside || !wide} />
+  );
+  const open = (id: string) => setOpenId(current => current === id ? '' : id);
+  const lastOut = items.reduce((last, item) => item.lastOut > last && item.lastOut <= dayISO(clock.today) ? item.lastOut : last, '');
+  const daysAgo = lastOut ? clock.today - dayNumber(lastOut) : 0;
+  const companyName = everyCompany ? 'ทุกบริษัท' : ownName || nameOf(company);
+  const link = (path: string) => `${path}?company_id=${encodeURIComponent(company)}`;
+
   return (
-    <div className="mx-auto max-w-[1600px] space-y-5 text-slate-800">
-      <header className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5"><h1 className="text-2xl font-bold tracking-tight sm:text-3xl">ภาพรวม PPE</h1><span className="rounded-lg border border-blue-100 bg-blue-50 px-2.5 py-1 text-sm font-semibold text-blue-800">{companyName}</span></div>
-          <p className="mt-1 text-sm text-slate-500">ตรวจสอบสต็อกและวางแผนสั่งซื้อในที่เดียว</p>
-        </div>
-        {!isAggregate && <div className="flex flex-wrap gap-2">
-          <Link href={`/ppe/stock-in?${companyQuery}`} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium hover:bg-slate-50"><ArrowDownToLine size={16} aria-hidden="true" />รับเข้า</Link>
-          <Link href={`/ppe/stock-out?${companyQuery}`} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-medium text-white hover:bg-blue-800"><ArrowUpFromLine size={16} aria-hidden="true" />เบิกออก</Link>
-          <Link href={`/ppe/inventory?${companyQuery}`} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium hover:bg-slate-50"><Package size={16} aria-hidden="true" />จัดการสต็อก</Link>
-        </div>}
+    <div className="mx-auto max-w-[1600px] space-y-3.5 text-sm text-[#1D1D1F]">
+      <header className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <h1 className="mr-1.5 text-[22px] font-bold leading-10 max-md:flex-1">สต็อก PPE <span className="max-md:hidden">{companyName}</span></h1>
+        <span className="rounded-lg bg-[#EEF1F4] px-3 py-1.5 font-semibold md:hidden">{companyName}</span>
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[#5B6470] max-xl:order-last max-xl:w-full">
+          {!everyCompany && lastOut && <span className="max-md:hidden">บันทึกเบิกถึงวันที่ {dayText(lastOut, clock.today)} ({daysAgo ? `${numberText(daysAgo)} วันก่อน` : 'วันนี้'})</span>}
+          <label className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">คำนวณจากยอดเบิก
+            <select aria-label="ช่วงการใช้งาน" value={endMonth} onChange={event => { setEndMonth(event.target.value); setFailed(false); show({}); }} className={`h-9 min-w-0 rounded-lg border border-[#D5DAE0] bg-white px-2 text-[#1D1D1F] ${press}`}>
+              {clock.choices.map(month => <option key={month} value={month}>{orderPeriodLabel(month, clock.month)}</option>)}
+            </select>
+          </label>
+        </p>
+        {!everyCompany && <div className="ml-auto flex gap-2 max-md:hidden"><Link href={link('/ppe/stock-in')} className={button}>รับเข้า</Link><Link href={link('/ppe/stock-out')} className={primary}>เบิกออก</Link></div>}
       </header>
 
-      {isAggregate ? <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7"><h2 className="text-lg font-bold">เลือกบริษัทเพื่อดูภาพรวม PPE</h2><p className="mt-2 text-sm leading-6 text-slate-500">ยอดแจ้งเตือนและรายการสั่งซื้อจะคำนวณจากสต็อก การใช้งาน และระยะเวลาจัดหาของบริษัทที่เลือก</p><div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">{Object.entries(companyMap).map(([id, name]) => <Link key={id} href={`/ppe?company_id=${encodeURIComponent(id)}`} className="flex min-h-14 items-center justify-between gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-blue-800 hover:border-blue-300 hover:bg-blue-50"><span>{name}</span><ArrowRight size={16} className="shrink-0" aria-hidden="true" /></Link>)}</div><p className="mt-4 text-xs text-slate-500">สามารถเปลี่ยนบริษัทได้จากเมนูหลัก</p></section> : <>
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 lg:flex-row lg:items-center">
-        <label className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium">ช่วงการใช้งาน</span><select aria-label="ช่วงการใช้งาน" value={endMonth} onChange={event => { setEndMonth(event.target.value); setPage(1); }} className="min-h-10 max-w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-sm focus:outline-blue-600">{monthOptions.map(key => <option key={key} value={key}>{orderPeriodLabel(key, currentMonth)}</option>)}</select><span className="text-xs text-slate-500">ยอดคงเหลือปัจจุบัน · การใช้ย้อนหลัง 3 เดือน</span></label>
-        <div className="flex items-center gap-2 text-xs text-slate-500"><Clock3 size={13} aria-hidden="true" /><span>{busy ? 'กำลังอัปเดตข้อมูล…' : failed ? 'ยังไม่ได้รับข้อมูลล่าสุด' : `อัปเดต ${current?.fetchedAt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`}</span><button type="button" aria-label="อัปเดตข้อมูล" disabled={busy} onClick={() => setRefresh(value => value + 1)} className="flex size-10 items-center justify-center rounded-lg hover:bg-slate-100 disabled:opacity-40"><RefreshCw size={15} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} /></button></div>
-      </div>
+      {failed ? (
+        <div role="alert" className="rounded-[10px] bg-[#FBE3E2] px-5 py-8 text-center"><p className="font-semibold text-[#B3282D]">โหลดข้อมูลไม่สำเร็จ</p><p className="mt-1">ยังแสดงยอดของบริษัทและช่วงนี้ไม่ได้</p><button type="button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }} className={`mt-4 ${button}`}>ลองอีกครั้ง</button></div>
+      ) : !ready ? <p role="status" className="py-16 text-center text-[#5B6470]">กำลังโหลดสต็อก…</p> : <>
+        <StockStatus items={active} context={context} shown={query || view.week >= 0 ? '' : view.shown} week={query ? -1 : view.week} onShow={shown => show({ shown })} onWeek={week => show({ week })} />
 
-      {busy ? <div role="status" className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center text-slate-500"><RefreshCw className="mx-auto mb-3 animate-spin motion-reduce:animate-none" size={24} />กำลังโหลดภาพรวม PPE…</div> : failed ? <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center"><AlertTriangle className="mx-auto mb-2 text-red-600" size={24} /><p className="font-semibold">{failed.message}</p><p className="mt-1 text-sm text-slate-600">ไม่สามารถแสดงยอดของบริษัทและช่วงเวลานี้ได้ กรุณาลองอีกครั้ง</p><button type="button" onClick={() => setRefresh(value => value + 1)} className="mt-4 min-h-11 rounded-lg bg-white px-5 text-sm font-semibold text-blue-700 ring-1 ring-slate-200">ลองอีกครั้ง</button></div> : <>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          {[
-            { id: 'products', target: 'all' as Filter, label: 'รายการสินค้าที่ใช้งาน', count: rows.length, detail: 'จำนวนรายการสินค้า ไม่รวมรายการปิดใช้งาน', icon: Package, color: 'text-blue-700', bg: 'bg-blue-50' },
-            { id: 'reorder', target: 'reorder' as Filter, label: 'ต้องสั่งซื้อ', count: reorderCount, detail: 'ถึงจุดสั่งซื้อ และอนุญาตให้สั่งเพิ่ม', icon: ShoppingCart, color: 'text-orange-700', bg: 'bg-orange-50' },
-            { id: 'alerts', target: 'alerts' as Filter, label: 'แจ้งเตือนสต็อก', count: alertIds.size, detail: `หมด ${format(emptyRows.length)} · ต่ำแต่ยังมี ${format(lowRows.length)} รายการ`, icon: AlertTriangle, color: 'text-red-700', bg: 'bg-red-50' },
-            { id: 'no-reorder', target: 'no-reorder' as Filter, label: 'ไม่สั่งซื้อเพิ่ม', count: noReorderCount, detail: 'ติดตามคงเหลือและเบิกใช้ได้ตามปกติ', icon: Package, color: 'text-slate-600', bg: 'bg-slate-100' },
-          ].map(card => <button key={card.id} type="button" data-testid={`dashboard-kpi-${card.id}`} onClick={() => selectFilter(card.target)} className={`group rounded-2xl border bg-white p-3.5 text-left transition hover:border-blue-300 sm:p-4 ${filter === card.target ? 'border-blue-300 ring-1 ring-blue-100' : 'border-slate-200'}`}><div className="flex items-start justify-between gap-1"><span className="text-xs font-medium leading-5 text-slate-600 sm:text-sm">{card.label}</span><span className={`rounded-lg p-1.5 ${card.bg} ${card.color}`}><card.icon size={17} aria-hidden="true" /></span></div><div className={`mt-1 text-3xl font-bold tabular-nums ${card.color}`}>{format(card.count)}<span className="ml-1.5 text-xs font-normal text-slate-500">รายการ</span></div><p className="mt-2 text-xs leading-5 text-slate-500">{card.detail}</p></button>)}
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 aria-live="polite" className="mr-1.5 text-[15px] font-semibold max-md:order-last max-md:w-full">{title}</h2>
+          {types.length > 1 && <div role="group" aria-label="ประเภทสินค้า" className="flex flex-wrap gap-2 max-md:hidden">{types.map(type => <button key={type.value} type="button" aria-pressed={view.type === type.value} onClick={() => show({ week: view.week, query: view.query, type: view.type === type.value ? '' : type.value })} className={`min-h-[34px] rounded-full border px-3 text-[13px] ${press} ${view.type === type.value ? 'border-[#1F2A37] bg-[#1F2A37] text-white' : 'border-[#D5DAE0] bg-white hover:bg-[#F6F8FA]'}`}>{type.label} {numberText(type.count)}</button>)}</div>}
+          <input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาสินค้า" value={view.query} onChange={event => show({ query: event.target.value })} className={`${input} w-full md:ml-auto md:w-[220px]`} />
+          {!everyCompany && <button type="button" aria-expanded={adding} onClick={() => setAdding(value => !value)} className={`max-md:hidden ${button}`}>เพิ่มสินค้า</button>}
         </div>
+        {adding && <AddProduct company={company} onAdded={added} onClose={() => setAdding(false)} onFailed={() => setToast({ text: 'เพิ่มสินค้าไม่สำเร็จ กรุณาลองใหม่', failed: true })} />}
 
-        <section aria-labelledby="action-heading" data-testid="dashboard-actions" className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-          <div className="flex flex-col justify-between gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:px-5"><div><h2 id="action-heading" className="text-lg font-bold">รายการที่ต้องดำเนินการ</h2><p className="mt-1 text-xs leading-5 text-slate-500">ลำดับสั่งซื้อใช้เกณฑ์เดียวกับหน้าคำนวณสั่งซื้อ · ระยะเวลาจัดหา {format(leadTimeDays(current?.settings || null))} วัน</p></div><Link href={orderHref} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800">ไปหน้าคำนวณสั่งซื้อ<ArrowRight size={16} aria-hidden="true" /></Link></div>
-          <div className="space-y-3 px-4 py-4 sm:px-5"><select aria-label="กลุ่มรายการ" value={filter} onChange={event => selectFilter(event.target.value as Filter)} className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium sm:hidden">{filters.map(item => <option key={item.id} value={item.id}>{item.label} ({format(item.count)})</option>)}</select><div className="hidden flex-wrap gap-2 sm:flex" aria-label="กลุ่มรายการ">{filters.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => selectFilter(item.id)} className={`min-h-10 rounded-lg border px-3 text-xs font-medium transition sm:text-sm ${filter === item.id ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{item.label}<span className={`ml-2 rounded px-1.5 py-0.5 text-xs tabular-nums ${filter === item.id ? 'bg-white/20' : 'bg-slate-100'}`}>{format(item.count)}</span></button>)}</div>
-            <div className="relative"><Search size={17} aria-hidden="true" className="absolute left-3 top-3 text-slate-400" /><input aria-label="ค้นหารายการ" placeholder="ค้นหาชื่อสินค้า / Item Code" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} className="min-h-11 w-full rounded-xl border border-slate-200 py-2 pl-10 pr-3 text-sm outline-blue-600" /></div>
-            <p className="text-xs leading-5 text-slate-500">{filter === 'alerts' ? 'นับสินค้าแต่ละรายการครั้งเดียว: สต็อกหมด หรือคงเหลือมากกว่า 0 แต่ต่ำกว่าขั้นต่ำที่ตั้งไว้ · สถานะสั่งซื้อพิจารณาแยกตามจุดสั่งซื้อ' : filter === 'unused' ? 'ไม่มีสต็อก และไม่เคยมีจำนวนรับเข้าหรือจ่ายออก แสดงไว้ท้ายรายการทั้งหมด' : filter === 'no-reorder' ? 'รายการเหล่านี้ไม่รวมในยอดต้องสั่งซื้อ แม้คงเหลือจะต่ำกว่าจุดสั่งซื้อ' : 'ต้องสั่งซื้อเมื่อคงเหลือ ≤ จุดสั่งซื้อ โดยสั่งเพิ่มได้ และไม่ใช่รายการที่คงเหลือกับการใช้ 3 เดือนเป็น 0 ทั้งหมด'}</p>
-          </div>
-          {pageRows.length === 0 ? <div className="border-t border-slate-100 px-4 py-10 text-center"><CheckCircle2 size={28} aria-hidden="true" className="mx-auto mb-2 text-emerald-600" /><p className="font-medium">{filter === 'reorder' && !search ? 'ไม่มีรายการต้องสั่งซื้อ' : 'ไม่พบรายการ'}</p><p className="mt-1 text-sm text-slate-500">{search ? 'ลองเปลี่ยนคำค้นหาหรือเลือกกลุ่มรายการอื่น' : 'เลือกกลุ่มอื่นเพื่อดูสถานะและยอดคงเหลือ'}</p></div> : <>
-            <div className="hidden overflow-x-auto lg:block"><table className="w-full text-sm"><thead className="border-y border-slate-100 bg-slate-50 text-xs text-slate-500"><tr><th scope="col" className="px-5 py-3 text-left font-medium">สินค้า</th><th scope="col" className="px-3 py-3 text-right font-medium">คงเหลือ</th><th scope="col" className="px-3 py-3 text-right font-medium">จุดสั่งซื้อ</th><th scope="col" className="px-3 py-3 text-right font-medium">ต้องสั่ง</th><th scope="col" className="px-5 py-3 text-left font-medium">สถานะสั่งซื้อ</th></tr></thead><tbody className="divide-y divide-slate-100">{pageRows.map(row => <tr key={row.product.id} className="hover:bg-slate-50/70"><td className="max-w-sm px-5 py-3"><div className="font-medium">{row.product.name}</div><div className="mt-0.5 text-xs text-slate-500">{row.product.item_code || 'ไม่มี Item Code'} · {typeLabel(row.product.type)}</div></td><td className={`px-3 py-3 text-right tabular-nums ${row.stockOnHand <= 0 ? 'font-semibold text-red-700' : 'text-slate-800'}`}>{format(row.stockOnHand)} <span className="text-xs font-normal text-slate-500">{unitLabel(row.product.unit)}</span>{filter === 'alerts' && <div className="mt-0.5 text-xs font-normal text-slate-500">{row.stockOnHand <= 0 ? 'สต็อกหมด' : `ต่ำกว่าขั้นต่ำ ${format(row.product.min_stock)}`}</div>}</td><td className="px-3 py-3 text-right tabular-nums text-slate-600">{format(row.reorderPoint)}</td><td className={`px-3 py-3 text-right font-semibold tabular-nums ${row.requiresOrder ? 'text-orange-700' : 'text-slate-500'}`}>{row.canReorder ? format(Math.ceil(Math.max(row.needToOrder, 0))) : '—'}</td><td className="px-5 py-3"><StockStatus row={row} unused={unusedIds.has(row.product.id)} /></td></tr>)}</tbody></table></div>
-            <div className="divide-y divide-slate-100 border-t border-slate-100 lg:hidden">{pageRows.map(row => <article key={row.product.id} className="space-y-3 p-4"><div className="space-y-1.5"><h3 className="break-words text-sm font-semibold">{row.product.name}</h3><p className="text-xs text-slate-500">{row.product.item_code || 'ไม่มี Item Code'} · {typeLabel(row.product.type)}</p><StockStatus row={row} unused={unusedIds.has(row.product.id)} /></div><dl className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-xs"><div><dt className="text-slate-500">คงเหลือ ({unitLabel(row.product.unit)})</dt><dd className={`mt-1 text-base font-semibold tabular-nums ${row.stockOnHand <= 0 ? 'text-red-700' : ''}`}>{format(row.stockOnHand)}</dd></div><div><dt className="text-slate-500">จุดสั่งซื้อ</dt><dd className="mt-1 text-base tabular-nums">{format(row.reorderPoint)}</dd></div><div><dt className="text-slate-500">ต้องสั่ง</dt><dd className={`mt-1 text-base font-semibold tabular-nums ${row.requiresOrder ? 'text-orange-700' : 'text-slate-600'}`}>{row.canReorder ? format(Math.ceil(Math.max(row.needToOrder, 0))) : '—'}</dd></div></dl>{filter === 'alerts' && <p className="text-xs text-slate-500">{row.stockOnHand <= 0 ? 'สต็อกหมด' : `ต่ำกว่าขั้นต่ำที่ตั้งไว้ ${format(row.product.min_stock)} ${unitLabel(row.product.unit)}`}</p>}</article>)}</div>
-          </>}
-          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 text-xs text-slate-500 sm:px-5"><span>หน้า {safePage} / {totalPages} · {format(filtered.length)} รายการ</span><div className="flex gap-1"><button type="button" aria-label="หน้าก่อนหน้า" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)} className="flex size-10 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30"><ChevronLeft size={17} /></button><button type="button" aria-label="หน้าถัดไป" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)} className="flex size-10 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30"><ChevronRight size={17} /></button></div></div>
-        </section>
+        {wide && pickedItems.length > 0 && <PickedBar items={pickedItems} rows={picked.size} saving={saving} off={view.shown === 'off'} onClear={() => setPicked(new Set())}
+          onReorder={value => change(pickedItems, { can_reorder: value }, count => `${value ? 'ให้สั่งเพิ่มได้แล้ว' : 'ตั้งเป็นไม่สั่งเพิ่มแล้ว'} ${count}`)} onSwitch={on => (on ? switchOn : switchOff)(pickedItems)} />}
 
-        <div className="grid gap-5 xl:grid-cols-2">
-          <section aria-labelledby="category-heading" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><h2 id="category-heading" className="font-bold">จำนวนรายการสินค้า แยกตามประเภท</h2><p className="mt-1 text-xs text-slate-500">นับรายการสินค้าที่ใช้งาน · หน่วย: รายการ</p><div className="mt-5 space-y-3">{categories.length ? categories.map(item => <div key={item.type} className="grid grid-cols-[6rem_1fr_2rem] items-center gap-3 text-xs"><span className="text-slate-600">{typeLabel(item.type)}</span><div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true"><div className="h-full rounded-full bg-blue-500" style={{ width: `${item.count / Math.max(categories[0].count, 1) * 100}%` }} /></div><span className="text-right font-semibold tabular-nums">{format(item.count)}</span></div>) : <p className="py-6 text-center text-sm text-slate-500">ยังไม่มีรายการสินค้า</p>}</div></section>
-          <section aria-labelledby="recent-heading" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><h2 id="recent-heading" className="font-bold">ความเคลื่อนไหวล่าสุด</h2><Link href={`/ppe/history?${companyQuery}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 text-xs font-medium text-blue-700">ดูประวัติทั้งหมด<ArrowRight size={14} aria-hidden="true" /></Link></div><p className="mb-2 text-xs text-slate-500">5 รายการล่าสุด</p><div className="divide-y divide-slate-100">{recent.length ? recent.map(transaction => <div key={transaction.id} className="flex items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-medium">{transaction.ppe_products?.name || current?.products.find(product => product.id === transaction.product_id)?.name || 'รายการสินค้า'}</p><p className="mt-1 text-xs text-slate-500">{new Date(`${transaction.transaction_date.slice(0, 10)}T12:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}{transaction.employee_name ? ` · ${transaction.employee_name}` : ''}</p></div><div className="shrink-0 text-right"><p className="text-xs text-slate-600">{TRANSACTION_TYPES.find(type => type.value === transaction.transaction_type)?.label || transaction.transaction_type}</p><p className="mt-1 text-sm font-semibold tabular-nums">{format(transaction.quantity)} <span className="text-xs font-normal text-slate-500">{unitLabel(transaction.unit || '')}</span></p></div></div>) : <p className="py-10 text-center text-sm text-slate-500">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</p>}</div></section>
+        <div className="flex items-start gap-3.5">
+          <section aria-label="รายการสินค้า" className={`min-w-0 flex-1 ${wide ? 'overflow-x-auto rounded-[10px] border border-[#DDE1E6]' : ''}`}>
+            {rows.length === 0 ? <p className="px-4 py-9 text-center text-[#5B6470]">{query ? 'ไม่พบสินค้าที่ค้นหา' : items.length === 0 ? 'ยังไม่มีสินค้าในบริษัทนี้' : view.shown === 'need' ? 'ไม่มีรายการที่ต้องสั่ง' : 'ไม่มีรายการในกองนี้'}</p>
+              : wide ? <StockTable rows={rows.slice(0, view.limit)} context={context} openId={openId} onOpen={open} detail={beside ? null : panel} sort={view.sort} onSort={key => show({ ...view, sort: nextSort(view.sort, key) })}
+                picked={picked} onPick={key => setPicked(current => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; })}
+                allPicked={picked.size === rows.length} onPickAll={() => setPicked(current => current.size === rows.length ? new Set() : new Set(rows.map(row => row.model.key)))} />
+              : <StockList rows={rows.slice(0, view.limit)} context={context} openId={openId} onOpen={open} detail={panel} />}
+            {more > 0 && <div className="border-t border-[#E6E9ED] p-2.5 text-center"><button type="button" onClick={() => setChosen({ ...view, limit: view.limit + MORE_ROWS })} className={button}>{more <= MORE_ROWS ? `ดูอีก ${numberText(more)} รุ่น` : `ดูอีก ${MORE_ROWS} จาก ${numberText(more)} รุ่น`}</button></div>}
+          </section>
+          {beside && panel && <aside aria-label="รายละเอียดสินค้า" className="sticky top-6 max-h-[calc(100dvh-48px)] w-[380px] shrink-0 overflow-y-auto overscroll-contain rounded-[10px] border border-[#C3CAD2] px-4 pb-4 pt-3.5">{panel}</aside>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {view.shown !== 'off' && offCount > 0 && <button type="button" onClick={() => show({ shown: 'off', query: view.query })} className={`min-h-10 rounded px-1 text-[#2F5B88] underline-offset-[3px] hover:underline ${press}`}>ดูที่ปิดใช้งานแล้ว {numberText(offCount)} รายการ</button>}
+          {!everyCompany && <button type="button" aria-expanded={adding} onClick={() => setAdding(value => !value)} className={`ml-auto md:hidden ${button}`}>เพิ่มสินค้า</button>}
         </div>
       </>}
-      </>}
+
+      {toast && <div role="status" className="fixed bottom-24 left-1/2 z-50 flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-3 rounded-lg bg-[#1F2A37] py-2 pl-4 pr-2 text-white shadow-lg md:bottom-6">
+        <span className={toast.failed ? 'text-[#FFC9C6]' : ''}>{toast.text}</span>
+        {toast.undo && <button type="button" onClick={toast.undo} className={`min-h-10 rounded-md border border-[#55657A] px-3.5 font-semibold ${press}`}>เลิกทำ</button>}
+        <button type="button" onClick={() => setToast(null)} className={`min-h-10 rounded-md px-2.5 text-[#D6DEE8] ${press}`}>ปิด</button>
+      </div>}
     </div>
+  );
+}
+
+const typeText = (type: string) => PPE_TYPES.find(item => item.value === type)?.label || type;
+
+/** First press sorts one way, the second the other way, the third goes back to the most urgent first. */
+function nextSort(sort: Sort | null, key: SortKey): Sort | null {
+  const first = key === 'need' || key === 'stock';
+  if (sort?.key !== key) return { key, descending: first };
+  return sort.descending === first ? { key, descending: !first } : null;
+}
+
+function sortRows(rows: StockRow[], sort: Sort | null): StockRow[] {
+  if (!sort) return rows;
+  const direction = sort.descending ? -1 : 1;
+  if (sort.key === 'name') return [...rows].sort((a, b) => a.model.name.localeCompare(b.model.name, 'th') * direction);
+  const value = { stock: stockOf, need: needOf, days: (row: StockRow) => row.worst.days }[sort.key];
+  // Products nobody used have no number of days, and stay last whichever way the list is sorted.
+  return [...rows].sort((a, b) => {
+    const [first, second] = [value(a), value(b)];
+    return first === null || second === null ? Number(first === null) - Number(second === null) : (first - second) * direction;
+  });
+}
+
+function PickedBar({ items, rows, saving, off, onClear, onReorder, onSwitch }: { items: StockItem[]; rows: number; saving: boolean; off: boolean; onClear: () => void; onReorder: (value: boolean) => void; onSwitch: (on: boolean) => void }) {
+  const held = items.filter(item => item.stock > 0).length;
+  const tooMany = items.length > MOST_AT_ONCE;
+  const noReorder = items.every(item => item.product.can_reorder === false);
+  return (
+    <div role="group" aria-label="ทำกับรายการที่เลือก" className="flex flex-wrap items-center gap-2 rounded-lg bg-[#E3EBF3] py-2 pl-4 pr-2">
+      <p className="flex-1"><strong className="font-semibold">เลือกไว้ {numberText(rows)} รุ่น {numberText(items.length)} รายการ</strong>{tooMany ? ` ทำได้ครั้งละไม่เกิน ${MOST_AT_ONCE} รายการ` : held && !off ? ` ยังมีของเหลืออยู่ ${numberText(held)} รายการ` : ''}</p>
+      {off ? <button type="button" disabled={saving || tooMany} onClick={() => onSwitch(true)} className={button}>เปิดใช้งานอีกครั้ง</button> : <>
+        <button type="button" disabled={saving || tooMany} onClick={() => onReorder(noReorder)} className={button}>{noReorder ? 'ให้สั่งเพิ่มได้' : 'ตั้งเป็นไม่สั่งเพิ่ม'}</button>
+        <button type="button" disabled={saving || tooMany} onClick={() => onSwitch(false)} className={button}>ปิดใช้งาน</button>
+      </>}
+      <button type="button" disabled={saving} onClick={onClear} className={button}>{saving ? 'กำลังบันทึก…' : 'ไม่เลือก'}</button>
+    </div>
+  );
+}
+
+function AddProduct({ company, onAdded, onClose, onFailed }: { company: string; onAdded: (product: PPEProduct) => void; onClose: () => void; onFailed: () => void }) {
+  const [draft, setDraft] = useState(draftOf);
+  const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => { form.current?.querySelector('input')?.focus(); }, []);
+  async function submit() {
+    setBusy(true);
+    try {
+      const { name, type, unit, min_stock, image_url, can_reorder } = valuesOf(draft);
+      const response = await fetch('/api/ppe/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company_id: company, name, type, unit, min_stock, image_url, can_reorder }) });
+      if (!response.ok) throw new Error('Unable to add product');
+      onAdded((await response.json()).data as PPEProduct);
+    } catch { onFailed(); setBusy(false); }
+  }
+  return (
+    <form ref={form} aria-label="เพิ่มสินค้า" onSubmit={event => { event.preventDefault(); void submit(); }} className="grid max-w-3xl grid-cols-1 gap-2.5 rounded-[10px] bg-[#F6F8FA] p-4 sm:grid-cols-3">
+      <ProductFields draft={draft} onChange={setDraft} adding />
+      <div className="col-span-full flex gap-2"><button type="submit" disabled={busy} className={primary}>{busy ? 'กำลังบันทึก…' : 'บันทึก'}</button><button type="button" disabled={busy} onClick={onClose} className={button}>ยกเลิก</button></div>
+    </form>
   );
 }

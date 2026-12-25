@@ -68,6 +68,11 @@ test('main user creates PPE-only account; approve/reserve, dispatch, partial rec
   await expect(childPage.getByRole('status').filter({hasText:'ส่งคำขอแล้ว'})).toBeVisible();
   const request=(await (await child.request.get('/api/ppe/requests?company_id=amt')).json()).data[0];
   const pdfURL=`/api/ppe/requests?company_id=amt&format=pdf&id=${request.id}`;
+  // The menu tells the manager that a request is waiting, until it is approved.
+  const waiting=async()=>{const response=await context.request.get('/api/ppe/menu-counts?company_id=amt&period=2026-09');expect(response.status(),await response.text()).toBe(200);return (await response.json()).data;};
+  expect(await waiting()).toEqual({order:0,requests:1});
+  expect((await child.request.get('/api/ppe/menu-counts?company_id=amt&period=2026-09')).status()).toBe(403);
+  expect((await context.request.get('/api/ppe/menu-counts?company_id=aab&period=2026-09')).status()).toBe(403);
   expect((await child.request.get(pdfURL)).status()).toBe(409);
   expect((await post(child,{action:'approve',request_id:request.id,quantity:20})).status()).toBe(409);
   expect((await post(child,{action:'submit',product_id:otherProduct,quantity:1,note:'foreign',submission_key:randomUUID()})).status()).toBe(409);
@@ -76,6 +81,7 @@ test('main user creates PPE-only account; approve/reserve, dispatch, partial rec
   await page.getByLabel('จำนวนที่อนุมัติ',{exact:true}).fill('15');
   await page.getByRole('dialog').getByRole('button',{name:'ยืนยัน',exact:true}).click();
   await expect(page.getByTestId('ppe-request')).toContainText('อนุมัติ / รอจัดจ่าย');
+  expect(await waiting()).toEqual({order:0,requests:0});
   let catalog=(await (await child.request.get('/api/ppe/catalog')).json()).data[0];
   expect(Number(catalog.current_stock)).toBe(100); expect(Number(catalog.reserved_quantity)).toBe(15); expect(Number(catalog.available_stock)).toBe(85);
   const downloadEvent=page.waitForEvent('download');

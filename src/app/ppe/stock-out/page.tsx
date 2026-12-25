@@ -35,6 +35,8 @@ export default function StockOutPage() {
   const searchParams = useSearchParams();
   const isAdmin = user?.role === 'admin';
   const urlCompanyId = searchParams.get('company_id');
+  // Set by the stock page, so that the form opens with that product chosen.
+  const productId = searchParams.get('product_id');
   const companyId = isAdmin
     ? (urlCompanyId || 'all')
     : (user?.companyId || '');
@@ -74,6 +76,10 @@ export default function StockOutPage() {
     ]).then(([prodData, empData, stockData, txData, deptData]) => {
       if (deptData?.data) setDeptList((deptData.data as { name: string }[]).map(d => d.name));
       if (prodData.data) setProducts(prodData.data);
+      const chosen = (prodData.data as PPEProduct[] | undefined)?.find(p => p.id === productId && p.is_active !== false);
+      // Also clears a product of the company that was open before.
+      setFormData(f => ({ ...f, product_id: chosen?.id || '', unit: chosen?.unit || '' }));
+      setProductSearch(chosen?.name || '');
       if (empData.data) setEmployees(empData.data);
       if (stockData.data) setStockInfo(stockData.data.map((s: Record<string, unknown>) => ({ product_id: s.product_id, current_stock: s.current_stock, min_stock: s.min_stock, available_stock: s.available_stock ?? s.current_stock, reserved_quantity: s.reserved_quantity ?? 0 })));
       if (txData.data) {
@@ -91,7 +97,7 @@ export default function StockOutPage() {
           })));
       }
     }).catch(console.error).finally(() => setIsLoading(false));
-  }, [companyId]);
+  }, [companyId, productId]);
 
   // Close dropdowns on outside click
   useEffect(() => {

@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
+import { refreshMenuCounts } from '@/components/PPEMenu';
 import { RefreshCw } from 'lucide-react';
 import PPERequestCatalog, { type RequestStock } from '@/components/PPERequestCatalog';
 import { UNIT_TYPES } from '@/lib/constants';
@@ -78,6 +79,7 @@ export default function PPERequestsPage() {
     const response = await fetch(`/api/ppe/requests?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'บันทึกไม่สำเร็จ');
+    refreshMenuCounts();
   }
   async function exportReservation(row: PPERequest) {
     setExporting(row.id); setError('');
@@ -113,7 +115,7 @@ export default function PPERequestsPage() {
     } catch (e) { setError(e instanceof Error ? e.message : 'บันทึกไม่สำเร็จ'); }
     finally { setBusy(false); }
   }
-  if (!company || company === 'all') return <div className="rounded-xl border bg-white p-6 text-slate-900">เลือกบริษัทจากเมนูด้านซ้ายเพื่อจัดการคำขอเบิก PPE</div>;
+  if (!company || company === 'all') return <div className="rounded-xl border bg-white p-6 text-slate-900">เลือกบริษัทจากเมนูเพื่อจัดการคำขอเบิก PPE</div>;
   return <div className="min-w-0 space-y-5 text-slate-900">
     <header className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold">{requester ? 'ขอเบิกและรับอุปกรณ์ PPE' : 'คำขอเบิก PPE'}</h1><p className="mt-1 text-sm text-slate-500">จองเมื่ออนุมัติ · ตัดสต็อกเมื่อผู้ขอเบิกยืนยันรับ</p></div><button type="button" className="flex min-h-11 items-center gap-2 rounded-lg border bg-white px-3 text-sm" disabled={loading || busy} onClick={() => void load()}><RefreshCw size={16} />รีเฟรช</button></header>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}

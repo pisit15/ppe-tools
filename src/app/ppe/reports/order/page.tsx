@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
+import { refreshMenuCounts } from '@/components/PPEMenu';
 import PPEOrderItem from '@/components/PPEOrderItem';
 import PPEOrderTable from '@/components/PPEOrderTable';
 import { useCompanyNames } from '@/components/useCompanyNames';
@@ -160,6 +161,7 @@ export default function OrderCalculationPage() {
       if (res.ok) {
         setSavedRemarks(prevMap => ({ ...prevMap, [productId]: cur }));
         setToast({ type: 'success', msg: 'บันทึก Remark แล้ว' });
+        refreshMenuCounts();
       } else {
         setToast({ type: 'error', msg: 'บันทึก Remark ไม่สำเร็จ' });
       }
@@ -176,7 +178,7 @@ export default function OrderCalculationPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...settings, company_id: companyId }),
       });
-      if (res.ok) setToast({ type: 'success', msg: 'บันทึกค่า Lead time แล้ว' });
+      if (res.ok) { setToast({ type: 'success', msg: 'บันทึกค่า Lead time แล้ว' }); refreshMenuCounts(); }
       else setToast({ type: 'error', msg: 'บันทึกไม่สำเร็จ' });
     } catch {
       setToast({ type: 'error', msg: 'เกิดข้อผิดพลาดในการบันทึก' });
@@ -546,7 +548,7 @@ export default function OrderCalculationPage() {
         ช่วงเริ่มต้นใช้ 3 เดือนที่ครบแล้ว ไม่นับเดือนที่ยังไม่จบ ·{' '}
         สูตรตามไฟล์ฝ่ายจัดซื้อ: Safety Stock = เฉลี่ย 3 เดือน × Lead Time · MIN = เฉลี่ย + SS · MAX = (เฉลี่ย × Lead Time) + MIN + SS ·
         AVG. = (MAX + MIN) / 2 · Re-order point = (เฉลี่ย × Lead Time) + SS · ต้องสั่ง = AVG. − Stock on hand ·
-        Item Code ราคา และตัวเลือกสั่งซื้อเพิ่มแก้ได้ที่หน้า &quot;จัดการสต็อก&quot;
+        Item Code ราคา และตัวเลือกสั่งซื้อเพิ่มแก้ได้ที่หน้า &quot;สต็อก&quot;
         </p>
       </details>
 

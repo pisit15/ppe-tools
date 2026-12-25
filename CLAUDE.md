@@ -158,9 +158,8 @@ Enum ทั้งหมดอยู่ใน `src/lib/constants.ts` — อ่�
 
 ```
 src/app/ppe/
-├── page.tsx            # Dashboard: KPI cards, charts, recent activity, low stock
-├── layout.tsx          # Shared layout with sidebar navigation
-├── inventory/page.tsx  # Product list & stock management (needs redesign)
+├── page.tsx            # Stock: status piles, run-out chart, one row per model, add/edit/switch off products (/ppe/inventory redirects here)
+├── layout.tsx          # Shared layout: PPE menu + tabs of pages that share a menu entry
 ├── stock-in/page.tsx   # Stock-in & return form with searchable product picker
 ├── stock-out/page.tsx  # Stock-out & borrow form with product + employee pickers
 ├── employees/page.tsx  # Employee CRUD with department filter cards
@@ -174,17 +173,22 @@ src/app/api/ppe/
 ├── transactions/route.ts  # CRUD transactions (canonical example)
 ├── employees/route.ts     # CRUD employees
 ├── stock/route.ts         # Stock summary queries
+├── menu-counts/route.ts   # Numbers in the menu: to order, requests waiting
 └── bulk-import/route.ts   # Batch data import
 
 src/lib/
 ├── constants.ts  # PPE_TYPES, UNIT_TYPES, TRANSACTION_TYPES, DEPARTMENTS, COLORS
 ├── types.ts      # All TypeScript types
+├── ppe-order.ts  # Purchasing formula (owned by the purchasing department — do not change)
+├── ppe-stock.ts  # Groups sizes into models and sorts products for the stock page
 └── supabase.ts   # Supabase client (browser + server)
 
 src/components/
 ├── AuthProvider.tsx    # Auth context
 ├── PPELoginPage.tsx   # PPE login UI
-├── Sidebar.tsx        # Navigation sidebar
+├── PPEMenu.tsx        # PPE menu: sidebar on computers, tab bar on phones
+├── ppe/stock/         # Parts of the stock page
+├── Sidebar.tsx        # Sidebar of Chemical and SHE Workforce
 └── (no shared UI components yet — searchable dropdown is inline per page)
 ```
 

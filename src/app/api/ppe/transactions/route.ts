@@ -38,7 +38,8 @@ export async function GET(request: NextRequest) {
         query = query.lte('transaction_date', endDate);
       }
 
-      return query.order('transaction_date', { ascending: false });
+      // Many movements share a day: the id decides the order between pages, so none is read twice or skipped.
+      return query.order('transaction_date', { ascending: false }).order('created_at', { ascending: false }).order('id');
     };
 
     // Supabase caps each response at 1000 rows (PostgREST max-rows),

@@ -16,9 +16,8 @@ async function createDb() {
     create table tools_users(id uuid primary key default gen_random_uuid(),username text,password text,company_id text,display_name text,is_active boolean default true,created_at timestamptz default now());
     create table admin_accounts(id serial primary key,username text,password text,display_name text,is_active boolean default true,created_at timestamptz default now());
     create table ppe_departments(id serial primary key,company_id text,name text,is_active boolean default true);
-    create table ppe_order_settings(company_id text); create table ppe_order_remarks(id integer);
     insert into company_settings values('amt','AMT'),('aab','AAB');`);
-  await db.exec(fs.readFileSync(path.join(root,'supabase/migrations/001_ppe_tables.sql'),'utf8'));
+  for(const file of ['001_ppe_tables.sql','006_order_calculation.sql']) await db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   for(const file of ['20261023110422_ppe_product_reorder_policy.sql','20261026020248_ppe_request_workflow.sql','20261026020729_ppe_private_stock_view.sql','20261026024306_ppe_request_batch.sql','20261026030118_ppe_optional_request_reason.sql']) await db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   const hash = await bcrypt.hash('local-test-password',4);
   await db.query(`insert into company_users(username,password,company_id,display_name) values('manager-amt',$1,'amt','ผู้ดูแล AMT'),('manager-aab',$1,'aab','ผู้ดูแล AAB')`,[hash]);
@@ -58,6 +57,7 @@ async function startFixture(port=4328, options={}) {
         for(const [key,value] of url.searchParams) {
           if(['select','order','limit','offset','columns'].includes(key))continue;
           const column=ident(key); const at=value.indexOf('.'); const op=value.slice(0,at), val=value.slice(at+1);
+          if(op==='in') { predicates.push(`${column}::text = any($${params.push(val.slice(1,-1).split(',').map(v=>v.replace(/^"|"$/g,'')))})`); continue; }
           params.push(val==='true'?true:val==='false'?false:val);
           if(op==='eq')predicates.push(`${column}=$${params.length}`);
           else if(op==='neq')predicates.push(`${column}<>$${params.length}`);
@@ -68,7 +68,7 @@ async function startFixture(port=4328, options={}) {
         }
         const where=predicates.length?' where '+predicates.join(' and '):'';
         let rows,count;
-        if(req.method==='GET') {
+        if(req.method==='GET' || req.method==='HEAD') {
           count=Number((await tx.query('select count(*) as n from '+table+where,params)).rows[0].n);
           const spec=url.searchParams.get('order'); const order=spec?' order by '+spec.split(',').map(s=>{const [c,d]=s.split('.');return ident(c)+(d==='desc'?' desc':' asc');}).join(','):'';
           const range=String(req.headers.range||'').split('-').map(Number);

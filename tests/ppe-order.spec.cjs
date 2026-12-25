@@ -64,6 +64,7 @@ async function openReport(page, { savedPurchases } = {}) {
         wams_open_days: 1, wams_process_days: 14, delivery_days: 14,
       } },
       '/api/ppe/order-remarks': { data: [{ product_id: 'secondhand', remark: 'เก็บคืนไว้ใช้ซ้ำ', actual_order_qty: 12 }] },
+      '/api/ppe/menu-counts': { data: { order: 2, requests: 0 } },
     };
     expect(Object.hasOwn(responses, url.pathname), `Unexpected API request: ${url.pathname}`).toBe(true);
     if (url.pathname.startsWith('/api/ppe/')) expect(url.searchParams.get('company_id')).toBe('amt');
