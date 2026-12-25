@@ -126,6 +126,8 @@ test('the run-out chart shows the weeks and filters the list by one', async ({ p
   await openStock(page, sizes);
   // 12 boxes at 2 a month last 180 days; 90 pairs last 270; only size 41 runs out within 13 weeks.
   const week = page.getByRole('button', { name: 'สัปดาห์ที่เริ่ม 8 ม.ค. หมด 1 รายการ' });
+  await expect(week.getByTitle('รองเท้านิรภัย เบอร์ 41')).toHaveAttribute('title', 'รองเท้านิรภัย เบอร์ 41\nเหลือ 5 คู่ หมดราว 9 ม.ค.');
+  await expect(page.getByRole('list', { name: 'ความหมายของสีในกราฟ' }).getByRole('listitem')).toHaveText(['หมดก่อนของมา', 'ถึงจุดสั่งซื้อ', 'พอใช้', 'ไม่สั่งเพิ่ม']);
   await week.click();
   await expect(title(page)).toHaveText('หมดในสัปดาห์ 8 ม.ค. 1 รายการ');
   await expect(rows(page)).toHaveCount(1);

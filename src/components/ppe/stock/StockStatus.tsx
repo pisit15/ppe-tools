@@ -1,11 +1,13 @@
 import { dayISO, runOutWeek, TO_ORDER, type StockItem, type StockPile } from '@/lib/ppe-stock';
 import { PILE, pileBorder, press } from './look';
-import { dayText, monthText, numberText, type StockContext } from './text';
+import { dayText, monthText, numberText, unitText, type StockContext } from './text';
 
 /** What the list shows: one pile, a whole half of them, or everything. */
 export type Shown = StockPile | 'need' | 'rest';
 const REST: StockPile[] = ['wait', 'ok', 'no', 'idle', 'never'];
 const WEEKS = 13;
+/** Everything that can be in the run-out chart: still in stock, still used, and nothing on order. */
+const IN_CHART: StockPile[] = ['soon', 'rop', 'ok', 'no'];
 
 /** Long pile names may only break here, not in the middle of a word. */
 const BREAKS: Partial<Record<StockPile, [string, string]>> = { soon: ['หมดก่อน', 'ของมา'], never: ['ยังไม่เคย', 'รับเข้า'], wait: ['สั่งแล้ว ', 'รอของ'] };
@@ -80,7 +82,7 @@ export default function StockStatus({ items, context, shown, week, onShow, onWee
                 <button key={index} type="button" disabled={!list.length} aria-pressed={week === index} aria-label={`สัปดาห์ที่เริ่ม ${dayText(start, today)} หมด ${list.length} รายการ`} onClick={() => onWeek(week === index ? -1 : index)}
                   className={`flex min-w-0 flex-col items-center justify-end rounded-[5px] pt-5 ${press} ${week === index ? 'bg-[#DDE6F0]' : 'enabled:hover:bg-[#F6F8FA]'}`}>
                   <span aria-hidden="true" className="flex flex-col-reverse gap-0.5 pb-1">
-                    {list.map(item => <i key={item.id} title={`${item.name} หมดราว ${dayText(today + (item.days || 0), today)}`} className="block rounded-xs" style={{ width: square, height: square, background: PILE[item.pile].color }} />)}
+                    {list.map(item => <i key={item.id} title={`${item.name}\nเหลือ ${numberText(item.stock)} ${unitText(item.product.unit)} หมดราว ${dayText(today + (item.days || 0), today)}`} className="block rounded-xs" style={{ width: square, height: square, background: PILE[item.pile].color }} />)}
                   </span>
                   <span aria-hidden="true" className="w-full border-t border-[#C3CAD2] pt-[3px] text-center text-xs leading-[15px] text-[#5B6470]">{Number(start.slice(8, 10))}<br /><span className="font-semibold text-[#39424E]">{newMonth ? monthText(start) : '\u00a0'}</span></span>
                 </button>
@@ -91,6 +93,9 @@ export default function StockStatus({ items, context, shown, week, onShow, onWee
               <span className={`pointer-events-none absolute top-0 whitespace-nowrap text-xs leading-4 ${arrival > 60 ? '-translate-x-full pr-1.5' : 'pl-[7px]'}`} style={{ left: `${arrival}%` }}>สั่งวันนี้ ของมาถึง {dayText(today + leadDays, today)}</span>
             </>}
           </div>
+          <ul aria-label="ความหมายของสีในกราฟ" className="mt-1 flex flex-wrap gap-x-3.5 text-xs leading-5 text-[#39424E]">
+            {IN_CHART.map(pile => <li key={pile} className="flex items-center gap-[5px] whitespace-nowrap"><i aria-hidden="true" className="size-[9px] rounded-xs" style={{ background: PILE[pile].color }} />{PILE[pile].label}</li>)}
+          </ul>
         </div>
       </div>
 
