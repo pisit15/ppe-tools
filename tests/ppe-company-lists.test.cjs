@@ -1,5 +1,5 @@
-// The product and stock lists feed the order page for every company at once, which holds more rows
-// than Supabase returns in one response.
+// The product and stock lists feed the order and stock pages for every company at once, which hold
+// more rows than Supabase returns in one response.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -34,17 +34,18 @@ function database(tables, { failOnRequest } = {}) {
       const sort = [];
       let from = 0;
       let to = Infinity;
+      let counted = false;
       const query = {
-        select() { return query; },
+        select(columns, options) { counted = options?.count === 'exact'; return query; },
         eq(column, value) { filters.push([column, value]); return query; },
         order(column) { sort.push(column); return query; },
         range(start, end) { from = start; to = end; return query; },
         then(resolve, reject) {
           requests.push({ table, from });
-          const result = requests.length === failOnRequest
-            ? { data: null, error: { message: 'connection lost' } }
-            : { data: tables[table]
-              .filter(row => filters.every(([column, value]) => row[column] === value))
+          const matching = tables[table].filter(row => filters.every(([column, value]) => row[column] === value));
+          const result = requests.length === failOnRequest || (counted && from > matching.length)
+            ? { data: null, count: null, error: { message: 'connection lost, or a page past the end' } }
+            : { count: counted ? matching.length : null, data: matching
               .map(row => ({ row, tie: Math.random() }))
               .sort((a, b) => {
                 for (const column of sort) {
@@ -63,11 +64,12 @@ function database(tables, { failOnRequest } = {}) {
 }
 
 function routes(db) {
-  const supabase = { getSupabaseServer: () => db, supabase: db };
+  const shared = { '@/lib/supabase': { getSupabaseServer: () => db, supabase: db }, '@/lib/ppe-rows': load('src/lib/ppe-rows.ts') };
   return {
-    products: load('src/app/api/ppe/products/route.ts', { '@/lib/supabase': supabase }).GET,
+    products: load('src/app/api/ppe/products/route.ts', shared).GET,
+    remarks: load('src/app/api/ppe/order-remarks/route.ts', shared).GET,
     stock: load('src/app/api/ppe/stock/route.ts', {
-      '@/lib/supabase': supabase,
+      ...shared,
       '@/lib/ppe-access': { requirePPEActor: async () => ({ isAdmin: true }) },
       '@/lib/toolsSession': { assertCompany() {}, apiError: () => NextResponse.json({ error: 'failed' }, { status: 500 }) },
     }).GET,
@@ -92,7 +94,7 @@ const stock = products.map((product, index) => ({
 }));
 const tables = { ppe_products: products, ppe_stock_availability: stock };
 
-const FULL = '&limit=20000'; // what the order page asks for
+const FULL = '&limit=20000'; // what the order and stock pages ask for
 
 test('every company at once returns every product and every stock row exactly once', async () => {
   const list = routes(database(tables));
@@ -104,6 +106,11 @@ test('every company at once returns every product and every stock row exactly on
       assert.equal(new Set(body.data.map(row => row[key])).size, total, `${name} for ${scope} has no repeated rows`);
     }
   }
+});
+
+test('rows keep one order by name across pages', async () => {
+  const names = (await read(routes(database(tables)).products, 'all', FULL)).body.data.map(row => row.name);
+  assert.deepEqual(names, [...names].sort());
 });
 
 test('one company still returns only its own rows, in one request, with or without a limit', async () => {
@@ -166,4 +173,17 @@ test('items to order for every company equal the sum of the companies', async ()
   const total = perCompany.reduce((sum, count) => sum + count, 0);
   assert.ok(total > 300, 'The sample spreads items to order over every page');
   assert.equal(await toOrder('all'), total);
+});
+
+test('saved order quantities load for every company together, or for one company only', async () => {
+  const ppe_order_remarks = [
+    { company_id: 'c01', product_id: 'c01-001', period: '2026-11', actual_order_qty: 5 },
+    { company_id: 'c02', product_id: 'c02-001', period: '2026-11', actual_order_qty: 7 },
+    { company_id: 'c02', product_id: 'c02-001', period: '2026-10', actual_order_qty: 9 },
+  ];
+  const { remarks } = routes(database({ ppe_order_remarks }));
+  const quantities = async scope => (await read(remarks, scope, '&period=2026-11')).body.data.map(row => row.actual_order_qty).sort();
+  assert.deepEqual(await quantities('all'), [5, 7]);
+  assert.deepEqual(await quantities('c02'), [7]);
+  assert.deepEqual(await quantities('c03'), []);
 });

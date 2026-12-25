@@ -16,11 +16,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Missing company_id or period' }, { status: 400 });
     }
     const db = getDb();
-    const { data, error } = await db
+    let query = db
       .from('ppe_order_remarks')
       .select('*')
-      .eq('company_id', companyId)
       .eq('period', period);
+
+    // Admin view: 'all' / 'admin' returns data across all companies
+    if (companyId !== 'all' && companyId !== 'admin') {
+      query = query.eq('company_id', companyId);
+    }
+
+    const { data, error } = await query;
     if (error) throw error;
     return NextResponse.json({ data });
   } catch (error) {

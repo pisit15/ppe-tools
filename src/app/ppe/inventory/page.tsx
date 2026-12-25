@@ -4,6 +4,8 @@ export const dynamic = 'force-dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
+import PPECompanyTag from '@/components/PPECompanyTag';
+import { useCompanyNames } from '@/components/useCompanyNames';
 import {
   Plus,
   Trash2,
@@ -17,6 +19,8 @@ import {
   CheckCircle2,
   ChevronUp,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import type { PPEProduct, PPEStockSummary } from '@/lib/types';
 import { PPE_TYPES, UNIT_TYPES } from '@/lib/constants';
@@ -50,6 +54,8 @@ function getUnitLabel(value: string) {
 
 type Toast = { type: 'success' | 'error'; msg: string } | null;
 
+const PAGE_SIZE = 30;
+
 export default function InventoryPage() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
@@ -58,6 +64,8 @@ export default function InventoryPage() {
   const companyId = isAdmin
     ? (urlCompanyId || 'all')
     : (user?.companyId || '');
+  const isAggregate = companyId === 'all' || companyId === 'admin';
+  const companyName = useCompanyNames(isAggregate);
 
   const [products, setProducts] = useState<PPEProduct[]>([]);
   const [stockMap, setStockMap] = useState<Record<string, PPEStockSummary>>({});
@@ -65,6 +73,7 @@ export default function InventoryPage() {
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('all');
+  const [page, setPage] = useState(1);
   const [sortField, setSortField] = useState<'name' | 'type' | 'unit' | 'current_stock' | 'min_stock'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [toast, setToast] = useState<Toast>(null);
@@ -112,8 +121,8 @@ export default function InventoryPage() {
     try {
       setIsLoading(true);
       const [prodRes, stockRes] = await Promise.all([
-        fetch(`/api/ppe/products?company_id=${companyId}`).then((r) => r.json()),
-        fetch(`/api/ppe/stock?company_id=${companyId}`).then((r) => r.json()),
+        fetch(`/api/ppe/products?company_id=${companyId}&limit=20000`).then((r) => r.json()),
+        fetch(`/api/ppe/stock?company_id=${companyId}&limit=20000`).then((r) => r.json()),
       ]);
       if (prodRes.data) setProducts(prodRes.data as PPEProduct[]);
       if (stockRes.data) {
@@ -361,6 +370,12 @@ export default function InventoryPage() {
     });
     return list;
   }, [products, search, filterType, sortField, sortDir, stockMap]);
+
+  // Every company together is thousands of rows: that view is split into pages, one company stays a single list.
+  const totalPages = isAggregate ? Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)) : 1;
+  const pageSafe = Math.min(page, totalPages);
+  const visible = isAggregate ? filtered.slice((pageSafe - 1) * PAGE_SIZE, pageSafe * PAGE_SIZE) : filtered;
+  useEffect(() => { setPage(1); }, [search, filterType, sortField, sortDir, companyId]);
 
   // Toggle sort: same field → flip direction; else set field & ascending
   const toggleSort = (field: typeof sortField) => {
@@ -798,7 +813,7 @@ export default function InventoryPage() {
               <p className="text-sm" style={{ color: VIZ.lightText }}>
                 ต้องการปิดใช้งาน{' '}
                 <span className="font-semibold" style={{ color: VIZ.text }}>
-                  &ldquo;{deleting.name}&rdquo;
+                  &ldquo;{deleting.name}&rdquo;{companyName && ` ของ ${companyName(deleting.company_id)}`}
                 </span>{' '}
                 หรือไม่? ประวัติการเบิก-รับคืนจะยังคงอยู่ แต่สินค้านี้จะไม่ปรากฏในรายการอีก
               </p>
@@ -907,7 +922,7 @@ export default function InventoryPage() {
             </thead>
             <tbody>
               {filtered.length > 0 ? (
-                filtered.map((product) => {
+                visible.map((product) => {
                   const stock = stockMap[product.id];
                   const current = stock?.current_stock ?? 0;
                   const minStock = product.min_stock ?? 0;
@@ -954,6 +969,7 @@ export default function InventoryPage() {
                         </button>
                       </td>
                       <td className="px-6 py-3 font-medium text-sm" style={{ color: VIZ.text }}>
+                        {companyName && <PPECompanyTag name={companyName(product.company_id)} />}
                         {product.name}
                       </td>
                       <td className="px-4 py-3 text-sm">
@@ -1127,6 +1143,15 @@ export default function InventoryPage() {
             </tbody>
           </table>
         </div>
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3" style={{ borderColor: VIZ.grid }}>
+            <span className="text-xs" style={{ color: VIZ.lightText }}>หน้า {pageSafe} / {totalPages} · {filtered.length} รายการ</span>
+            <div className="flex gap-2">
+              <button type="button" aria-label="หน้าก่อนหน้า" disabled={pageSafe <= 1} onClick={() => setPage(pageSafe - 1)} className="flex size-11 items-center justify-center rounded-lg border hover:bg-gray-50 disabled:opacity-40" style={{ borderColor: VIZ.muted, color: VIZ.text }}><ChevronLeft size={16} aria-hidden="true" /></button>
+              <button type="button" aria-label="หน้าถัดไป" disabled={pageSafe >= totalPages} onClick={() => setPage(pageSafe + 1)} className="flex size-11 items-center justify-center rounded-lg border hover:bg-gray-50 disabled:opacity-40" style={{ borderColor: VIZ.muted, color: VIZ.text }}><ChevronRight size={16} aria-hidden="true" /></button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

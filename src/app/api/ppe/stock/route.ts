@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServer } from '@/lib/supabase';
 import { requirePPEActor } from '@/lib/ppe-access';
+import { readRows } from '@/lib/ppe-rows';
 import { assertCompany, apiError } from '@/lib/toolsSession';
 import type { PPEStockSummary } from '@/lib/types';
 
@@ -16,29 +17,17 @@ export async function GET(request: NextRequest) {
     assertCompany(actor, companyId === 'admin' && actor.isAdmin ? 'all' : companyId);
     const db = getSupabaseServer();
 
-    const buildQuery = () => {
-      let query = db.from('ppe_stock_availability').select('*');
+    let rows = await readRows<PPEStockSummary>(limit, (from, to) => {
+      let query = db.from('ppe_stock_availability').select('*', { count: 'exact' });
 
       // Admin view: companyId 'all' or 'admin' returns data across all companies
       if (companyId !== 'all' && companyId !== 'admin') {
         query = query.eq('company_id', companyId);
       }
 
-      // Companies share product names; the product id keeps each row on exactly one page.
-      return query.order('name').order('product_id');
-    };
-
-    // Supabase caps each response at 1000 rows (PostgREST max-rows),
-    // so fetch in pages until we reach `limit` or run out of rows.
-    const PAGE_SIZE = 1000;
-    let rows: PPEStockSummary[] = [];
-    for (let offset = 0; offset < limit; offset += PAGE_SIZE) {
-      const end = Math.min(offset + PAGE_SIZE, limit) - 1;
-      const { data, error } = await buildQuery().range(offset, end);
-      if (error) throw error;
-      rows.push(...(data as PPEStockSummary[]));
-      if (data.length < end - offset + 1) break;
-    }
+      // Companies share product names, so the product id decides the order between them.
+      return query.order('name').order('product_id').range(from, to);
+    });
 
     // PostgREST cannot compare two columns via .lt(), so filter in JS.
     // low_stock: current_stock < min_stock AND min_stock > 0 (actively breached threshold)

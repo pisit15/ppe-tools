@@ -135,6 +135,7 @@ function loadRoute(adapter) {
   loaded.paths = module.paths;
   loaded.require = name => name === '@/lib/supabase'
     ? { getSupabaseServer: () => adapter, supabase: adapter }
+    : name === '@/lib/ppe-rows' ? {} // only used by GET, which this test does not call
     : require(name);
   loaded._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },

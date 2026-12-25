@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { ChevronDown, ChevronUp, ShoppingCart } from 'lucide-react';
+import PPECompanyTag from '@/components/PPECompanyTag';
 import { UNIT_TYPES } from '@/lib/constants';
 import { monthLabelTH, type OrderRow } from '@/lib/ppe-order';
 
@@ -7,6 +8,7 @@ type PPEOrderItemProps = {
   row: OrderRow;
   index: number;
   months: [string, string, string];
+  companyName?: string;
   remark: { remark: string; qty: string };
   onChange: (value: { remark: string; qty: string }) => void;
   onSave: () => void;
@@ -20,11 +22,12 @@ function formatNumber(value: number): string {
   });
 }
 
-export default function PPEOrderItem({ row, index, months, remark, onChange, onSave }: PPEOrderItemProps) {
+export default function PPEOrderItem({ row, index, months, companyName, remark, onChange, onSave }: PPEOrderItemProps) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   const quantityId = useId();
   const remarkId = useId();
+  const label = companyName ? `${companyName} ${row.product.name}` : row.product.name;
   const unit = UNIT_TYPES.find(item => item.value === row.product.unit)?.label || row.product.unit;
   const details = [
     ...months.map((month, monthIndex) => ({ label: monthLabelTH(month), value: row.usage[monthIndex] })),
@@ -46,7 +49,7 @@ export default function PPEOrderItem({ row, index, months, remark, onChange, onS
         <div className="col-span-2 flex min-w-0 items-start gap-2.5 xl:col-span-1">
           <span className="pt-0.5 text-xs tabular-nums text-slate-400">{index}</span>
           <div className="min-w-0">
-            <h3 className="break-words text-sm font-medium leading-relaxed text-slate-900 [overflow-wrap:anywhere]">{row.product.name}</h3>
+            <h3 className="break-words text-sm font-medium leading-relaxed text-slate-900 [overflow-wrap:anywhere]">{companyName && <PPECompanyTag name={companyName} />}{row.product.name}</h3>
             <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500 [overflow-wrap:anywhere]">
               {row.product.item_code || 'ไม่มี Item Code'} · หน่วย: {unit}
             </p>
@@ -87,7 +90,7 @@ export default function PPEOrderItem({ row, index, months, remark, onChange, onS
               id={quantityId}
               type="number"
               min={0}
-              aria-label={`สั่งจริง ${row.product.name}`}
+              aria-label={`สั่งจริง ${label}`}
               value={remark.qty}
               onChange={event => onChange({ ...remark, qty: event.target.value })}
               onBlur={onSave}
@@ -104,7 +107,7 @@ export default function PPEOrderItem({ row, index, months, remark, onChange, onS
           <textarea
             id={remarkId}
             rows={1}
-            aria-label={`หมายเหตุ ${row.product.name}`}
+            aria-label={`หมายเหตุ ${label}`}
             value={remark.remark}
             onChange={event => onChange({ ...remark, remark: event.target.value })}
             onBlur={onSave}
@@ -115,7 +118,7 @@ export default function PPEOrderItem({ row, index, months, remark, onChange, onS
 
         <button
           type="button"
-          aria-label={`รายละเอียด ${row.product.name}`}
+          aria-label={`รายละเอียด ${label}`}
           aria-expanded={expanded}
           aria-controls={detailsId}
           onClick={() => setExpanded(value => !value)}

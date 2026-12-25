@@ -105,3 +105,66 @@ test('failed save keeps the stored purchase setting and reports the failure', as
   await page.reload();
   await expect(setting(page, 'ถุงมือใหม่')).toHaveValue('true');
 });
+
+async function openStockList(page, company, products) {
+  const writes = [];
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'PATCH' && url.pathname === '/api/ppe/products') {
+      writes.push(request.postDataJSON());
+      return route.fulfill({ json: { data: {} } });
+    }
+    expect(request.method()).toBe('GET');
+    const limit = Number(url.searchParams.get('limit')) || 1000; // like the real routes
+    const responses = {
+      '/api/auth/session': { user: { id: 'test-admin', username: 'test-admin', role: 'admin', companyId: 'admin', companyName: 'Admin', displayName: 'Test Admin' } },
+      '/api/companies': [{ company_id: 'c0', company_name: 'EA Kabin' }],
+      '/api/ppe/products': { data: products.slice(0, limit) },
+      '/api/ppe/stock': { data: products.map(product => ({ product_id: product.id, current_stock: 2 })).slice(0, limit) },
+    };
+    expect(Object.hasOwn(responses, url.pathname), `Unexpected API request: ${url.pathname}`).toBe(true);
+    if (url.pathname.startsWith('/api/ppe/')) expect(url.searchParams.get('company_id')).toBe(company);
+    return route.fulfill({ json: responses[url.pathname] });
+  });
+  await page.goto(`/ppe/inventory?company_id=${company}`);
+  await expect(page.getByRole('heading', { name: 'จัดการสต็อก PPE' })).toBeVisible();
+  return writes;
+}
+
+const catalogue = (companies, names) => Array.from({ length: companies * names }, (_, i) => ({
+  id: `p${i}`, company_id: `c${i % companies}`, name: `Item ${String(Math.floor(i / companies)).padStart(3, '0')}`,
+  type: 'gloves', unit: 'piece', min_stock: 10, is_active: true, image_url: null,
+}));
+
+test('every company together lists all products in pages, names the company, and finds any item', async ({ page }) => {
+  const writes = await openStockList(page, 'all', catalogue(17, 217));
+  await expect(page.getByText('3689 รายการ · รวม 3689 สินค้า')).toBeVisible();
+  await expect(page.locator('tbody tr')).toHaveCount(30);
+  await expect(page.locator('tbody tr').first()).toContainText('EA KabinItem 000');
+  await expect(page.getByTestId('company-tag')).toHaveCount(30);
+
+  await expect(page.getByRole('button', { name: 'หน้าก่อนหน้า' })).toBeDisabled();
+  await page.getByRole('button', { name: 'หน้าถัดไป' }).click();
+  await expect(page.getByText('หน้า 2 / 123 · 3689 รายการ')).toBeVisible();
+  await expect(page.locator('tbody tr').first()).toContainText('Item 001');
+
+  // The last names were missing while the list stopped at 1000 rows.
+  await page.getByPlaceholder('ค้นหาสินค้า...').fill('Item 216');
+  await expect(page.getByText('17 รายการ · รวม 3689 สินค้า')).toBeVisible();
+  await expect(page.locator('tbody tr')).toHaveCount(17);
+  await expect(page.getByRole('button', { name: 'หน้าถัดไป' })).toHaveCount(0);
+
+  await page.locator('tbody tr').first().getByRole('button', { name: 'ลบ Item 216' }).click();
+  await expect(page.getByText('“Item 216” ของ EA Kabin')).toBeVisible();
+  await page.getByRole('button', { name: 'ปิดใช้งาน', exact: true }).click();
+  await expect(page.getByText('16 รายการ · รวม 3688 สินค้า')).toBeVisible();
+  expect(writes).toEqual([{ id: 'p3672', is_active: false }]);
+});
+
+test('one company stays a single list without company labels', async ({ page }) => {
+  await openStockList(page, 'c0', catalogue(1, 315));
+  await expect(page.locator('tbody tr')).toHaveCount(315);
+  await expect(page.getByTestId('company-tag')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'หน้าถัดไป' })).toHaveCount(0);
+});

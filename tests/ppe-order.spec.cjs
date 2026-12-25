@@ -293,10 +293,10 @@ test('mobile purchase quantity and remarks save the correct product and survive 
   await expectReportFitsViewport(page);
 });
 
-test('every company together counts products beyond the first 1000 rows', async ({ page }) => {
+// 17 companies with one shared catalogue. Two items per company need ordering, and one of those sorts
+// after the first 1000 names.
+async function openEveryCompany(page, saved = []) {
   await page.clock.setFixedTime(new Date('2026-11-03T05:00:00Z'));
-  // 17 companies with one shared catalogue. Two items per company need ordering, and one of those
-  // sorts after the first 1000 names.
   const products = Array.from({ length: 17 * 200 }, (_, i) => ({
     id: `p${i}`, company_id: `c${i % 17}`, name: `Item ${String(Math.floor(i / 17)).padStart(3, '0')}`,
     type: 'PPE', unit: 'ชิ้น', is_active: true, can_reorder: true,
@@ -306,11 +306,16 @@ test('every company together counts products beyond the first 1000 rows', async 
     '/api/ppe/products': products,
     '/api/ppe/stock': products.map(product => ({ product_id: product.id, current_stock: needsOrder(product) ? 1 : 40 })),
     '/api/ppe/transactions': products.filter(needsOrder).map(product => ({
-      id: `usage-${product.id}`, product_id: product.id, transaction_type: 'stock_out', transaction_date: '2026-10-01', quantity: 30,
+      id: `usage-${product.id}`, product_id: product.id, transaction_type: 'stock_out', transaction_date: '2026-10-01',
+      quantity: product.company_id === 'c3' && product.name === 'Item 190' ? 60 : 30, // c3 needs the most, so it comes first
     })),
   };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
+    if (route.request().method() === 'POST' && url.pathname === '/api/ppe/order-remarks') {
+      saved.push(route.request().postDataJSON());
+      return route.fulfill({ json: { data: saved.at(-1) } });
+    }
     expect(route.request().method()).toBe('GET');
     if (lists[url.pathname]) {
       expect(url.searchParams.get('company_id')).toBe('all');
@@ -319,16 +324,63 @@ test('every company together counts products beyond the first 1000 rows', async 
     }
     const other = {
       '/api/auth/session': { user: { id: 'test-admin', username: 'test-admin', role: 'admin', companyId: 'admin', companyName: 'Admin', displayName: 'Test Admin' } },
-      '/api/companies': [{ company_id: 'c1', company_name: 'C1' }],
+      '/api/companies': [{ company_id: 'c3', company_name: 'EA Kabin' }],
       '/api/ppe/order-settings': { data: null },
-      '/api/ppe/order-remarks': { data: [] },
+      '/api/ppe/order-remarks': { data: saved },
     };
     expect(Object.hasOwn(other, url.pathname), `Unexpected API request: ${url.pathname}`).toBe(true);
     return route.fulfill({ json: other[url.pathname] });
   });
   await page.goto('/ppe/reports/order?company_id=all');
   await expect(page.getByText('แสดง 30 จาก 3400 รายการ')).toBeVisible();
+}
+
+test('every company together counts products beyond the first 1000 rows', async ({ page }) => {
+  await openEveryCompany(page);
   await expect(page.getByText('เฉพาะที่ต้องสั่งซื้อ (34)')).toBeVisible();
   await page.getByRole('checkbox', { name: /เฉพาะที่ต้องสั่งซื้อ/ }).check();
   await expect(page.getByText('แสดง 30 จาก 34 รายการ')).toBeVisible();
+});
+
+test('every company together names the company on each row and saves the quantity under that company', async ({ page }) => {
+  const saved = [];
+  await openEveryCompany(page, saved);
+  const rows = page.getByTestId('order-item');
+  await expect(rows.first()).toContainText('EA KabinItem 190');
+  await expect(rows.getByTestId('company-tag')).toHaveCount(30);
+  await expect(rows.nth(1).getByTestId('company-tag')).toHaveText(/^C\d+$/); // a company without a name shows its code
+
+  await page.getByLabel('สั่งจริง EA Kabin Item 190').fill('55');
+  await page.getByLabel('สั่งจริง EA Kabin Item 190').blur();
+  await expect(page.getByText('บันทึก Remark แล้ว')).toBeVisible();
+  expect(saved).toEqual([{ company_id: 'c3', product_id: 'p3233', period: '2026-10', remark: '', actual_order_qty: 55 }]);
+  await page.reload();
+  await expect(page.getByLabel('สั่งจริง EA Kabin Item 190')).toHaveValue('55');
+
+  await page.getByRole('checkbox', { name: /เฉพาะที่ต้องสั่งซื้อ/ }).check();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export Excel' }).click()]);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await download.path());
+  const sheet = workbook.worksheets[0];
+  expect(sheet.getCell('C5').value).toBe('[EA Kabin] Item 190');
+  expect(sheet.getCell('C3').value).toBe('Item Name');
+  expect(sheet.getCell('S3').value).toBe('การสั่งซื้อเพิ่ม');
+  expect(sheet.getCell('T3').value).toBeNull(); // the purchasing layout keeps its columns
+});
+
+test('phones name the company on each row too', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEveryCompany(page);
+  await expect(page.getByTestId('order-item').first()).toContainText('EA KabinItem 190');
+  await expect(page.getByLabel('สั่งจริง EA Kabin Item 190')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('one company shows no company labels on the page or in Excel', async ({ page }) => {
+  await openReport(page);
+  await expect(page.getByTestId('company-tag')).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export Excel' }).click()]);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await download.path());
+  expect(workbook.worksheets[0].getCell('C5').value).toBe('Below threshold gloves');
 });

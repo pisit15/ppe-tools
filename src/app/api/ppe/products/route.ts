@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase, getSupabaseServer } from '@/lib/supabase';
+import { readRows } from '@/lib/ppe-rows';
 import type { CreateProductInput } from '@/lib/types';
 
 export async function GET(request: NextRequest) {
@@ -11,33 +12,21 @@ export async function GET(request: NextRequest) {
     let db;
     try { db = getSupabaseServer(); } catch { db = supabase; }
 
-    const buildQuery = () => {
+    const data = await readRows(limit, (from, to) => {
       let query = db
         .from('ppe_products')
-        .select('*');
+        .select('*', { count: 'exact' });
 
       // Admin view: 'all' / 'admin' returns data across all companies
       if (companyId !== 'all' && companyId !== 'admin') {
         query = query.eq('company_id', companyId);
       }
 
-      // Companies share product names; the id keeps each row on exactly one page.
-      return query.order('name').order('id');
-    };
+      // Companies share product names, so the id decides the order between them.
+      return query.order('name').order('id').range(from, to);
+    });
 
-    // Supabase caps each response at 1000 rows (PostgREST max-rows),
-    // so fetch in pages until we reach `limit` or run out of rows.
-    const PAGE_SIZE = 1000;
-    const rows: unknown[] = [];
-    for (let offset = 0; offset < limit; offset += PAGE_SIZE) {
-      const end = Math.min(offset + PAGE_SIZE, limit) - 1;
-      const { data, error } = await buildQuery().range(offset, end);
-      if (error) throw error;
-      rows.push(...data);
-      if (data.length < end - offset + 1) break;
-    }
-
-    return NextResponse.json({ data: rows });
+    return NextResponse.json({ data });
   } catch (error) {
     console.error('Error fetching products:', error);
     return NextResponse.json(

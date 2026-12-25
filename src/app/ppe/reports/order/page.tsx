@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
 import PPEOrderItem from '@/components/PPEOrderItem';
 import PPEOrderTable from '@/components/PPEOrderTable';
+import { useCompanyNames } from '@/components/useCompanyNames';
 import {
   ShoppingCart, Settings2, FileSpreadsheet, Search, ChevronLeft, ChevronRight,
   ChevronDown, ChevronUp, Save,
@@ -42,6 +43,7 @@ export default function OrderCalculationPage() {
   const isAdmin = user?.role === 'admin';
   const urlCompanyId = searchParams.get('company_id');
   const companyId = isAdmin ? (urlCompanyId || 'all') : (user?.companyId || '');
+  const companyName = useCompanyNames(companyId === 'all' || companyId === 'admin');
 
   const [endMonth, setEndMonth] = useState<string>(() => {
     const period = searchParams.get('period');
@@ -138,6 +140,8 @@ export default function OrderCalculationPage() {
   const needValue = rows.reduce((s, r) => s + (r.requiresOrder && r.product.unit_price ? Math.max(r.needToOrder, 0) * r.product.unit_price : 0), 0);
 
   const saveRemark = async (productId: string) => {
+    const product = products.find(p => p.id === productId);
+    if (!product) return;
     const cur = remarks[productId] || { remark: '', qty: '' };
     const prev = savedRemarks[productId] || { remark: '', qty: '' };
     if (cur.remark === prev.remark && cur.qty === prev.qty) return;
@@ -146,7 +150,7 @@ export default function OrderCalculationPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          company_id: companyId,
+          company_id: product.company_id, // each row belongs to its own company, also when all are listed
           product_id: productId,
           period: endMonth,
           remark: cur.remark,
@@ -265,7 +269,7 @@ export default function OrderCalculationPage() {
 
       row.getCell(1).value = i + 1;
       row.getCell(2).value = r.product.item_code || '';
-      row.getCell(3).value = r.product.name;
+      row.getCell(3).value = companyName ? `[${companyName(r.product.company_id)}] ${r.product.name}` : r.product.name;
       row.getCell(4).value = r.usage[0];
       row.getCell(5).value = r.usage[1];
       row.getCell(6).value = r.usage[2];
@@ -363,7 +367,7 @@ export default function OrderCalculationPage() {
     a.download = `Calculation_Order_${companyId.toUpperCase()}_${endMonth}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [filtered, remarks, settings, leadMonths, months, endMonth, companyId]);
+  }, [filtered, remarks, settings, leadMonths, months, endMonth, companyId, companyName]);
 
   const monthOptions = useMemo(() => {
     const opts: string[] = [];
@@ -512,13 +516,14 @@ export default function OrderCalculationPage() {
           <span>แสดง {pageRows.length} จาก {filtered.length} รายการ</span>
           <span>{desktopTable ? 'ข้อมูลการใช้และการคำนวณสั่งซื้อ · หน่วยตามรายการสินค้า' : 'เปิด “รายละเอียด” เพื่อดูยอดใช้รายเดือนและสูตรคำนวณ'}</span>
         </div>
-        {desktopTable ? <PPEOrderTable rows={pageRows} months={months} startIndex={(pageSafe - 1) * PAGE_SIZE} remarks={remarks} onChange={(id, value) => setRemarks(previous => ({ ...previous, [id]: value }))} onSave={id => { void saveRemark(id); }} /> : <div className="divide-y divide-slate-100">
+        {desktopTable ? <PPEOrderTable rows={pageRows} months={months} startIndex={(pageSafe - 1) * PAGE_SIZE} companyName={companyName} remarks={remarks} onChange={(id, value) => setRemarks(previous => ({ ...previous, [id]: value }))} onSave={id => { void saveRemark(id); }} /> : <div className="divide-y divide-slate-100">
           {pageRows.length === 0 ? <p className="px-4 py-10 text-center text-sm text-slate-500">ไม่พบรายการ</p> : pageRows.map((row, index) => (
             <PPEOrderItem
               key={row.product.id}
               row={row}
               index={(pageSafe - 1) * PAGE_SIZE + index + 1}
               months={months}
+              companyName={companyName?.(row.product.company_id)}
               remark={remarks[row.product.id] || { remark: '', qty: '' }}
               onChange={value => setRemarks(previous => ({ ...previous, [row.product.id]: value }))}
               onSave={() => { void saveRemark(row.product.id); }}
