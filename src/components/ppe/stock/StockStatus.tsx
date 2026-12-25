@@ -3,7 +3,7 @@ import { PILE, pileBorder, press } from './look';
 import { dayText, monthText, numberText, unitText, type StockContext } from './text';
 
 /** What the list shows: one pile, a whole half of them, or everything. */
-export type Shown = StockPile | 'need' | 'rest';
+export type Shown = StockPile | 'need' | 'rest' | 'all';
 const REST: StockPile[] = ['wait', 'ok', 'no', 'idle', 'never'];
 const WEEKS = 13;
 /** Everything that can be in the run-out chart: still in stock, still used, and nothing on order. */

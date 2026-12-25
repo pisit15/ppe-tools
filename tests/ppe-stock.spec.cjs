@@ -59,6 +59,32 @@ test('each pile lists its own products, and what must be ordered equals the orde
   expect((await page.getByTestId('order-item').evaluateAll(list => list.map(item => item.getAttribute('data-product-code')))).filter(code => ['LOW', 'EQUAL', 'SOON', 'EMPTY'].includes(code)).sort()).toEqual(['EMPTY', 'EQUAL', 'LOW', 'SOON']);
 });
 
+test('"show all" lists every product in use at once, whatever was listed before', async ({ page }) => {
+  const others = Array.from({ length: 60 }, (_, index) => ({ id: `n${index}`, name: `สินค้า ${String(index).padStart(2, '0')}x`, stock: 1 }));
+  await openStock(page, [...every, ...others]);
+  const all = page.getByRole('button', { name: 'ดูทั้งหมด 68 รายการ', exact: true });
+  await all.click();
+  await expect(title(page)).toHaveText('ทั้งหมด 68 รายการ');
+  await expect(rows(page)).toHaveCount(68);
+  await expect(page.getByRole('button', { name: /^ดูอีก/ })).toHaveCount(0);
+  await expect(all).toHaveCount(0);
+  const listed = await names(page);
+  expect(listed.slice(0, 5), 'Most urgent first, as in the other lists').toEqual([every[3], every[2], every[0], every[1], every[4]].map(item => item.name));
+  expect([...listed].sort()).toEqual([...every.slice(0, 8), ...others].map(item => item.name).sort());
+
+  await page.getByRole('button', { name: 'ดูที่ปิดใช้งานแล้ว 1 รายการ' }).click();
+  await expect(title(page)).toHaveText('ปิดใช้งานแล้ว 1 รายการ');
+  await all.click();
+  await expect(rows(page)).toHaveCount(68);
+  await page.getByRole('searchbox', { name: 'ค้นหาสินค้า' }).fill('หมวก');
+  await expect(all, 'A search already covers everything').toHaveCount(0);
+  await page.getByRole('searchbox', { name: 'ค้นหาสินค้า' }).fill('');
+  await expect(title(page)).toHaveText('ทั้งหมด 68 รายการ');
+  await pile(page, 'ต้องสั่ง').click();
+  await expect(title(page)).toHaveText('ต้องสั่ง 4 รายการ');
+  await expect(all).toBeVisible();
+});
+
 test('entering an order quantity moves the product to "ordered", without touching the others', async ({ page }) => {
   const state = await mockPPE(page, every);
   state.remarks.push({ product_id: 'soon', period: '2026-11', actual_order_qty: 12 }, { product_id: 'below', period: '2026-10', actual_order_qty: 5 });
@@ -134,6 +160,11 @@ test('the run-out chart shows the weeks and filters the list by one', async ({ p
   await week.click();
   await expect(title(page)).toHaveText('ต้องสั่ง 2 รายการ ใน 1 รุ่น');
   await expect(page.getByRole('button', { name: /^สัปดาห์ที่เริ่ม 1 ม\.ค\./ })).toBeDisabled();
+  await page.getByRole('button', { name: 'ดูทั้งหมด 6 รายการ' }).click();
+  await week.click();
+  await expect(title(page)).toHaveText('หมดในสัปดาห์ 8 ม.ค. 1 รายการ');
+  await page.getByRole('button', { name: 'ดูทั้งหมด 6 รายการ' }).click();
+  await expect(title(page)).toHaveText('ทั้งหมด 6 รายการ ใน 2 รุ่น');
 });
 
 test('editing saves only what changed, and a failed save keeps the stored values', async ({ page }) => {
@@ -268,6 +299,9 @@ test('every company together lists all products, names the company, finds any it
   await page.getByRole('button', { name: 'ดูอีก 200 จาก 3,665 รุ่น' }).click();
   await expect(rows(page)).toHaveCount(224);
   await expect(page.getByRole('button', { name: 'เพิ่มสินค้า' }), 'A product belongs to one company').toHaveCount(0);
+  await page.getByRole('button', { name: 'ดูทั้งหมด 3,689 รายการ' }).click();
+  await expect(title(page)).toHaveText('ทั้งหมด 3,689 รายการ');
+  await expect(rows(page), 'Too many to draw at once').toHaveCount(224);
 
   // The last names were missing while the list stopped at 1000 rows.
   await page.getByRole('searchbox', { name: 'ค้นหาสินค้า' }).fill('Item 216');
@@ -315,6 +349,10 @@ test('phones show a list that opens in place and fits the screen', async ({ page
   await expect(shoe.getByLabel('Item Code')).toBeVisible();
   expect(await fits()).toBe(true);
   await page.screenshot({ path: 'test-results/ppe-stock-phone.png', fullPage: true });
+  await page.getByRole('button', { name: 'ดูทั้งหมด 6 รายการ' }).click();
+  await expect(title(page)).toHaveText('ทั้งหมด 6 รายการ ใน 2 รุ่น');
+  await expect(rows(page)).toHaveCount(2);
+  expect(await fits()).toBe(true);
   await pile(page, 'พอใช้').click();
   await expect(title(page)).toHaveText('พอใช้ 2 รายการ');
 });

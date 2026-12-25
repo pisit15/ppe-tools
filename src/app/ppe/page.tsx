@@ -112,7 +112,8 @@ function Stock({ company, ownName }: { company: string; ownName: string }) {
   const [openId, setOpenId] = useState('');
   const [adding, setAdding] = useState(false);
   const needs = active.some(item => TO_ORDER.includes(item.pile));
-  const view: View = { shown: needs ? 'need' : 'rest', week: -1, query: '', type: '', sort: null, limit: FIRST_ROWS, ...chosen };
+  // "Show all" lists every product of one company at once; only every company together still comes in parts.
+  const view: View = { shown: needs ? 'need' : 'rest', week: -1, query: '', type: '', sort: null, limit: chosen.shown === 'all' ? FIRST_ROWS + MORE_ROWS : FIRST_ROWS, ...chosen };
   const show = (change: Partial<View>) => {
     setChosen({ shown: view.shown, ...change });
     setPicked(new Set());
@@ -125,6 +126,7 @@ function Stock({ company, ownName }: { company: string; ownName: string }) {
     if (query) return matches(item);
     if (view.shown === 'off') return true;
     if (view.week >= 0) return runOutWeek(item) === view.week;
+    if (view.shown === 'all') return true;
     if (view.shown === 'need') return TO_ORDER.includes(item.pile);
     if (view.shown === 'rest') return !TO_ORDER.includes(item.pile);
     return item.pile === view.shown;
@@ -135,7 +137,7 @@ function Stock({ company, ownName }: { company: string; ownName: string }) {
   const offCount = query ? off.filter(matches).length : off.length;
   const title = `${query ? `${view.shown === 'off' ? 'ปิดใช้งานแล้ว ' : ''}ค้นหา “${view.query.trim()}”`
     : view.shown === 'off' ? 'ปิดใช้งานแล้ว' : view.week >= 0 ? `หมดในสัปดาห์ ${dayText(clock.today + view.week * 7, clock.today)}`
-    : view.shown === 'need' ? 'ต้องสั่ง' : view.shown === 'rest' ? 'ยังไม่ต้องสั่ง' : PILE[view.shown].label} ${numberText(listed.length)} รายการ${rows.length < listed.length ? ` ใน ${numberText(rows.length)} รุ่น` : ''}`;
+    : view.shown === 'all' ? 'ทั้งหมด' : view.shown === 'need' ? 'ต้องสั่ง' : view.shown === 'rest' ? 'ยังไม่ต้องสั่ง' : PILE[view.shown].label} ${numberText(listed.length)} รายการ${rows.length < listed.length ? ` ใน ${numberText(rows.length)} รุ่น` : ''}`;
   const more = rows.length - view.limit;
   const pickedItems = rows.filter(row => picked.has(row.model.key)).flatMap(row => row.hits);
 
@@ -239,10 +241,13 @@ function Stock({ company, ownName }: { company: string; ownName: string }) {
         <StockStatus items={active} context={context} shown={query || view.week >= 0 ? '' : view.shown} week={query ? -1 : view.week} onShow={shown => show({ shown })} onWeek={week => show({ week })} />
 
         <div className="flex flex-wrap items-center gap-2">
-          <h2 aria-live="polite" className="mr-1.5 text-[15px] font-semibold max-md:order-last max-md:w-full">{title}</h2>
+          <h2 aria-live="polite" className="mr-1.5 text-[15px] font-semibold max-md:order-last max-md:grow">{title}</h2>
+          {!query && active.length > 0 && (view.shown !== 'all' || view.week >= 0) && <button type="button" onClick={() => show({ shown: 'all' })} className={`max-md:order-last ${button}`}>ดูทั้งหมด {numberText(active.length)} รายการ</button>}
           {types.length > 1 && <div role="group" aria-label="ประเภทสินค้า" className="flex flex-wrap gap-2 max-md:hidden">{types.map(type => <button key={type.value} type="button" aria-pressed={view.type === type.value} onClick={() => show({ week: view.week, query: view.query, type: view.type === type.value ? '' : type.value })} className={`min-h-[34px] rounded-full border px-3 text-[13px] ${press} ${view.type === type.value ? 'border-[#1F2A37] bg-[#1F2A37] text-white' : 'border-[#D5DAE0] bg-white hover:bg-[#F6F8FA]'}`}>{type.label} {numberText(type.count)}</button>)}</div>}
-          <input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาสินค้า" value={view.query} onChange={event => show({ query: event.target.value })} className={`${input} w-full md:ml-auto md:w-[220px]`} />
-          {!everyCompany && <button type="button" aria-expanded={adding} onClick={() => setAdding(value => !value)} className={`max-md:hidden ${button}`}>เพิ่มสินค้า</button>}
+          <div className="flex gap-2 max-md:w-full md:ml-auto">
+            <input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาสินค้า" value={view.query} onChange={event => show({ query: event.target.value })} className={`${input} w-full md:w-[180px]`} />
+            {!everyCompany && <button type="button" aria-expanded={adding} onClick={() => setAdding(value => !value)} className={`max-md:hidden ${button}`}>เพิ่มสินค้า</button>}
+          </div>
         </div>
         {adding && <AddProduct company={company} onAdded={added} onClose={() => setAdding(false)} onFailed={() => setToast({ text: 'เพิ่มสินค้าไม่สำเร็จ กรุณาลองใหม่', failed: true })} />}
 
