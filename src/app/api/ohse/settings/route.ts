@@ -1,22 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, assertCompany, AccessError } from '@/lib/toolsSession';
 import { db, requireOhseStaff, sha256 } from '@/lib/ohse/server';
-import type { OhseCompanySettingsView } from '@/lib/ohse/types';
 
 export const dynamic = 'force-dynamic';
-
-/** GET ?company= → whether the employee access code is set (the code itself is never returned) */
-export async function GET(request: NextRequest) {
-  try {
-    const actor = await requireOhseStaff(request);
-    const company = request.nextUrl.searchParams.get('company') || (actor.isAdmin ? 'amt' : actor.companyId);
-    assertCompany(actor, company, true);
-    const { data, error } = await db().from('ohse_company_settings').select('*').eq('company_id', company).maybeSingle();
-    if (error) throw error;
-    const view: OhseCompanySettingsView = { company_id: company, has_access_code: !!data?.access_code_hash, updated_by: data?.updated_by ?? null, updated_at: data?.updated_at ?? null };
-    return NextResponse.json({ data: view });
-  } catch (error) { return apiError(error); }
-}
 
 /** PUT { company_id, access_code } — empty code closes the employee view */
 export async function PUT(request: NextRequest) {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, assertCompany, AccessError } from '@/lib/toolsSession';
-import { cleanDocumentInput, db, getDocument, getSection, removeObject, requireOhseStaff } from '@/lib/ohse/server';
+import { cleanDocumentInput, db, getDocument, getSection, removeObject, requireOhseStaff, restoreReplacedBy } from '@/lib/ohse/server';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
@@ -27,7 +27,7 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
   } catch (error) { return apiError(error); }
 }
 
-/** DELETE ?company= — removes the row and its file (revision history rows pointing here are detached) */
+/** DELETE ?company= — removes the row and its file; the version it replaced becomes current again */
 export async function DELETE(request: NextRequest, { params }: Ctx) {
   try {
     const { id } = await params;
@@ -35,6 +35,11 @@ export async function DELETE(request: NextRequest, { params }: Ctx) {
     const company = request.nextUrl.searchParams.get('company') || '';
     assertCompany(actor, company, true);
     const doc = await getDocument(company, id);
+    if (doc.status === 'current') await restoreReplacedBy(company, [id]);
+    else {
+      const { error: moved } = await db().from('ohse_documents').update({ superseded_by: doc.superseded_by }).eq('company_id', company).eq('superseded_by', id);
+      if (moved) throw moved;
+    }
     const { error } = await db().from('ohse_documents').delete().eq('id', id).eq('company_id', company);
     if (error) throw error;
     await removeObject(doc.file_path);

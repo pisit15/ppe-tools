@@ -12,20 +12,14 @@ const privateHeaders = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ code: string }> }) {
+/** GET → the category pictures of AMT in one row */
+export async function GET(request: NextRequest) {
   try {
     assertSameOrigin(request);
     const actor = await requireOhseStaff(request);
     assertCompany(actor, 'amt');
-    const { code } = await params;
-    if (!/^(?:[1-9]|1[0-7])$/.test(code)) return new NextResponse(null, { status: 404, headers: privateHeaders });
-
-    const { amtCoverBytes } = await import('@/lib/ohse/amt-cover-data');
-    const encoded = amtCoverBytes[code];
-    if (!encoded) return new NextResponse(null, { status: 404, headers: privateHeaders });
-    return new NextResponse(new Uint8Array(Buffer.from(encoded, 'base64')), {
-      headers: { ...privateHeaders, 'Content-Type': 'image/webp' },
-    });
+    const { amtCoverSheet } = await import('@/lib/ohse/amt-cover-data');
+    return new NextResponse(new Uint8Array(Buffer.from(amtCoverSheet, 'base64')), { headers: { ...privateHeaders, 'Content-Type': 'image/webp' } });
   } catch (error) {
     const response = apiError(error);
     for (const [key, value] of Object.entries(privateHeaders)) response.headers.set(key, value);

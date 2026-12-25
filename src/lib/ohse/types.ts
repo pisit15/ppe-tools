@@ -19,11 +19,6 @@ export interface OhseSectionRow {
   updated_at: string;
 }
 
-/** Section + number of current documents directly inside it. */
-export interface OhseSectionView extends OhseSectionRow {
-  doc_count: number;
-}
-
 export interface OhseDocumentRow {
   id: string;
   company_id: string;
@@ -62,9 +57,62 @@ export type OhseDocumentInput = Partial<Pick<OhseDocumentRow,
 export type OhseSectionInput = Partial<Pick<OhseSectionRow,
   'parent_id' | 'code' | 'title' | 'kind' | 'employee_visible' | 'link_url' | 'description' | 'sort_order'>>;
 
-export interface OhseCompanySettingsView {
+// Monitoring rounds (tables ohse_monitor_plan, ohse_monitor_skips)
+
+/** months = only the months listed in the plan row */
+export type OhseMonitorFrequency = 'weekly' | 'monthly' | 'months';
+export type OhseSkipReason = 'no_production' | 'postponed' | 'other';
+
+/** One monitoring item of a company's yearly plan. */
+export interface OhseMonitorPlanRow {
+  id: string;
   company_id: string;
+  plan_year: number;
+  section_id: string;
+  item_key: string;
+  title: string;
+  frequency: OhseMonitorFrequency;
+  months: number[];
+  /** Words in the title or file name that send a result to this item; empty = everything else in the section. */
+  match_words: string[];
+  source_document_id: string | null;
+  note: string | null;
+  sort_order: number;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A planned round recorded as not measured (period = YYYY-MM). */
+export interface OhseMonitorSkipRow {
+  id: string;
+  company_id: string;
+  plan_id: string;
+  period: string;
+  reason: OhseSkipReason;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+/** Plan editor input: frequency null = the item is not in the plan. */
+export interface OhseMonitorPlanInput {
+  item_key: string;
+  section_id: string;
+  title: string;
+  frequency: OhseMonitorFrequency | null;
+  months: number[];
+}
+
+/** Everything the /ohse page needs, in one request. */
+export interface OhseWorkspace {
+  company_id: string;
+  sections: OhseSectionRow[];
+  /** Current and superseded rows; import leftovers without a file are left out. */
+  documents: OhseDocumentRow[];
+  plan: OhseMonitorPlanRow[];
+  skips: OhseMonitorSkipRow[];
   has_access_code: boolean;
-  updated_by: string | null;
-  updated_at: string | null;
+  /** Active substances with an SDS in the chemical register; null when the company has no SDS category. */
+  sds_count: number | null;
 }
