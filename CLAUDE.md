@@ -60,11 +60,12 @@ className="bg-white rounded-xl border border-gray-100 shadow-sm p-6"
 ```
 KPI cards: เพิ่ม colored left border `style={{ borderLeft: '4px solid ${VIZ.primary}' }}`
 
-### Searchable Dropdown (ยังไม่มี shared component — inline ในแต่ละ page)
+### Searchable Dropdown
+ใช้ shared component `src/components/ui/SearchableDropdown.tsx` (ค้นหา, ลูกศร/Enter/Esc, ลอยเหนือตารางได้)
+หน้า PPE เดิมยังเป็นแบบ inline ในแต่ละ page:
 Pattern: `useState` สำหรับ search term + `useRef` สำหรับ click-outside + `useMemo` สำหรับ filtered list
 ดูตัวอย่างที่ `src/app/ppe/stock-in/page.tsx` บรรทัด 36-80 (product search)
 และ `src/app/ppe/stock-out/page.tsx` (มี 2 ตัว: product + employee)
-> **TODO**: ถ้าต้องใช้ searchable dropdown อีก ให้ extract เป็น shared component `src/components/ui/SearchableDropdown.tsx`
 
 ### Toast Notification
 ```typescript
@@ -189,7 +190,7 @@ src/components/
 ├── PPEMenu.tsx        # PPE menu: sidebar on computers, tab bar on phones
 ├── ppe/stock/         # Parts of the stock page
 ├── Sidebar.tsx        # Sidebar of Chemical and SHE Workforce
-└── (no shared UI components yet — searchable dropdown is inline per page)
+└── ui/SearchableDropdown.tsx  # Shared searchable dropdown for lists over 20 items
 ```
 
 ## Git Workflow

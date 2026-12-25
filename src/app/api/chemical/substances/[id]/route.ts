@@ -28,7 +28,8 @@ export async function PUT(request: NextRequest, ctx: Ctx) {
     const row = body.demo_action ? (() => {
       if (!actor.isAdmin || !['mark', 'restore'].includes(body.demo_action)) throw new AccessError('เฉพาะผู้ดูแลจึงจัดประเภทข้อมูลสาธิตได้');
       return { is_demo: body.demo_action === 'mark' };
-    })() : await prepareSubstance(body, actor, existing);
+    })() : body.restore === true ? { is_active: true } // undo of DELETE: nothing else about the record changes
+      : await prepareSubstance(body, actor, existing);
     const { data, error } = await getSupabaseServer().from('chem_substances').update(row).eq('id', existing.id).eq('company_id', existing.company_id).eq('updated_at', body.expected_updated_at).select(SUBSTANCE_SELECT).maybeSingle();
     if (error) throw error;
     if (!data) throw new AccessError('มีการแก้ไขพร้อมกัน กรุณาโหลดข้อมูลใหม่', 409);
@@ -38,8 +39,8 @@ export async function PUT(request: NextRequest, ctx: Ctx) {
 export async function DELETE(request: NextRequest, ctx: Ctx) {
   try {
     const { data: existing } = await record(request, ctx);
-    const { error } = await getSupabaseServer().from('chem_substances').update({ is_active: false }).eq('id', existing.id).eq('company_id', existing.company_id);
+    const { data, error } = await getSupabaseServer().from('chem_substances').update({ is_active: false }).eq('id', existing.id).eq('company_id', existing.company_id).select('updated_at').single();
     if (error) throw error;
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, updated_at: data.updated_at });
   } catch (e) { return apiError(e); }
 }

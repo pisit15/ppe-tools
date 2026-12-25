@@ -50,8 +50,11 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   return lines;
 }
 
+/** Height in mm that this text needs at the chosen width, worked out by the same layout that draws the label. */
+export const measureChemicalLabel = async (draft: LabelDraft, options: LabelOptions) => (await layOutLabel(draft, options, true)).requiredHeight;
 /** Canvas uses the browser's Thai shaping at 300 DPI. Preview and PDF share the exact same image. */
-export async function renderChemicalLabel(draft: LabelDraft, options: LabelOptions): Promise<RenderedLabel> {
+export const renderChemicalLabel = (draft: LabelDraft, options: LabelOptions) => layOutLabel(draft, options, false);
+async function layOutLabel(draft: LabelDraft, options: LabelOptions, measureOnly: boolean): Promise<RenderedLabel> {
   labelLayout(options);
   const pictures = draft.pictograms.map(code => {
     const p = ghsPictogram(code);
@@ -64,8 +67,8 @@ export async function renderChemicalLabel(draft: LabelDraft, options: LabelOptio
     return p;
   });
   const [images, ppeImages] = await Promise.all([
-    Promise.all(pictures.map(p => loadImage(p.file))),
-    Promise.all(equipment.map(p => loadImage(ppeFile(p.code), 'PPE'))), labelFont(),
+    Promise.all(measureOnly ? [] : pictures.map(p => loadImage(p.file))),
+    Promise.all(measureOnly ? [] : equipment.map(p => loadImage(ppeFile(p.code), 'PPE'))), labelFont(),
   ]);
   const qrCode = options.includeQr && draft.sdsUrl ? (await import('qrcode')).create(draft.sdsUrl, { errorCorrectionLevel: 'M' }) : null;
   const canvas = document.createElement('canvas');
@@ -106,7 +109,7 @@ export async function renderChemicalLabel(draft: LabelDraft, options: LabelOptio
   const pictureSize = 16;
   const pictureGap = 2;
   const pictureColumns = Math.max(1, Math.floor((headerWidth + pictureGap) / (pictureSize + pictureGap)));
-  if (images.length) y += Math.ceil(images.length / pictureColumns) * (pictureSize + pictureGap);
+  if (pictures.length) y += Math.ceil(pictures.length / pictureColumns) * (pictureSize + pictureGap);
   if (draft.signal === 'Danger') text('อันตราย / DANGER', compact ? 10 : 13, true, '#b91c1c', headerWidth);
   if (draft.signal === 'Warning') text('ระวัง / WARNING', compact ? 10 : 13, true, '#92400e', headerWidth);
   if (!draft.signal) text('ยังไม่ระบุคำสัญญาณ', 10, true, '#92400e', headerWidth);
@@ -123,7 +126,7 @@ export async function renderChemicalLabel(draft: LabelDraft, options: LabelOptio
   const ppeCell = showPpeCaptions ? 20 : ppeSize;
   const ppeColumns = Math.max(1, Math.floor((usable + ppeGap) / (ppeCell + ppeGap)));
   const ppePositions: { x: number; y: number }[] = [];
-  if (ppeImages.length) { text('PPE', 8, true, '#1762ad'); y += 1; }
+  if (equipment.length) { text('PPE', 8, true, '#1762ad'); y += 1; }
   // Captions are real layout rows: reserve their height before placing the next content.
   for (let start = 0; start < equipment.length; start += ppeColumns) {
     let captionHeight = 0;
@@ -147,6 +150,7 @@ export async function renderChemicalLabel(draft: LabelDraft, options: LabelOptio
     y = qr.y + qr.size + 4.5;
   }
   const requiredHeight = Math.ceil(y + inset);
+  if (measureOnly) return { image: '', width: options.width, height: requiredHeight, requiredHeight, lines: [] };
   const height = Math.max(requiredHeight, options.height);
   // Do not allocate an unbounded bitmap for a pasted SDS. No text is silently omitted.
   if (height > 1000) throw new Error('ข้อความยาวเกินพื้นที่ฉลาก โปรดใช้ข้อความสำหรับฉลากจาก SDS');
@@ -186,24 +190,50 @@ export async function renderChemicalLabel(draft: LabelDraft, options: LabelOptio
     lines: [...runs.map(r => r.text), ...(equipment.length ? [`รูป PPE: ${equipment.map(p => p.name).join(' · ')}`] : [])], qr };
 }
 
-export async function downloadChemicalLabel(draft: LabelDraft, options: LabelOptions) {
+/** Lays labels out in reading order, `options.copies` of each, on one PDF. The artwork is stored once per label. */
+async function labelSheets(labels: RenderedLabel[], options: LabelOptions, title: string) {
   const layout = labelLayout(options);
-  const problems = labelProblems(draft, options);
-  if (problems.length) throw new Error(problems.join(' · '));
-  const rendered = await renderChemicalLabel(draft, options);
-  if (rendered.requiredHeight > options.height) throw new Error(`ข้อความเกินฉลาก ต้องใช้ความสูงอย่างน้อย ${rendered.requiredHeight} มม.`);
   const { jsPDF } = await import('jspdf');
   const single = options.layout === 'single';
   const pdf = new jsPDF({ unit: 'mm', format: single ? [options.width, options.height] : 'a4', orientation: single ? options.width > options.height ? 'landscape' : 'portrait' : options.pageOrientation, compress: true });
-  pdf.setProperties({ title: `${draft.name} - Chemical labels`, subject: 'Print at actual size (100%). Label artwork rendered at 300 DPI.', creator: 'EA SHE Tools' });
-  for (let index = 0; index < options.copies; index++) {
+  pdf.setProperties({ title, subject: 'Print at actual size (100%). Label artwork rendered at 300 DPI.', creator: 'EA SHE Tools' });
+  labels.flatMap((label, n) => Array.from({ length: options.copies }, () => ({ label, alias: `chemical-label-${n}` }))).forEach(({ label, alias }, index) => {
     if (index && index % layout.perPage === 0) pdf.addPage();
     const slot = index % layout.perPage;
     const x = layout.margin + (slot % layout.columns) * (options.width + layout.gap);
     const y = layout.margin + Math.floor(slot / layout.columns) * (options.height + layout.gap);
-    pdf.addImage(rendered.image, 'PNG', x, y, options.width, options.height, 'chemical-label', 'FAST');
-    if (rendered.qr) pdf.link(x + rendered.qr.x, y + rendered.qr.y, rendered.qr.size, rendered.qr.size, { url: rendered.qr.url });
-  }
+    pdf.addImage(label.image, 'PNG', x, y, options.width, options.height, alias, 'FAST');
+    if (label.qr) pdf.link(x + label.qr.x, y + label.qr.y, label.qr.size, label.qr.size, { url: label.qr.url });
+  });
+  return pdf;
+}
+
+export async function downloadChemicalLabel(draft: LabelDraft, options: LabelOptions) {
+  labelLayout(options);
+  const problems = labelProblems(draft, options);
+  if (problems.length) throw new Error(problems.join(' · '));
+  const rendered = await renderChemicalLabel(draft, options);
+  if (rendered.requiredHeight > options.height) throw new Error(`ข้อความเกินฉลาก ต้องใช้ความสูงอย่างน้อย ${rendered.requiredHeight} มม.`);
+  const pdf = await labelSheets([rendered], options, `${draft.name} - Chemical labels`);
   const filename = draft.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').slice(0, 90).trim() || 'chemical';
   pdf.save(`ฉลาก-${filename}-${options.width}x${options.height}mm.pdf`);
+}
+
+/**
+ * Labels of several substances in one PDF. A label whose text does not fit the chosen size is never cut: it is left out
+ * and named in `overflow`, so the person can print it in a larger size. Nothing is downloaded when none of them fits.
+ */
+export async function downloadLabelBatch(drafts: LabelDraft[], options: LabelOptions, filename: string, onProgress?: (done: number) => void) {
+  const fits: RenderedLabel[] = [];
+  const overflow: { name: string; requiredHeight: number }[] = [];
+  for (const [index, draft] of drafts.entries()) {
+    const problems = labelProblems(draft, options);
+    if (problems.length) throw new Error(`${draft.name}: ${problems.join(' · ')}`);
+    const rendered = await renderChemicalLabel(draft, options);
+    if (rendered.requiredHeight > options.height) overflow.push({ name: draft.name, requiredHeight: rendered.requiredHeight });
+    else fits.push(rendered);
+    onProgress?.(index + 1);
+  }
+  if (fits.length) (await labelSheets(fits, options, `${filename} - Chemical labels`)).save(`${filename}.pdf`);
+  return { printed: fits.length, overflow };
 }

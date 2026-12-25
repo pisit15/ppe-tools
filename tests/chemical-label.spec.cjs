@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { rowOf, openSubstance } = require('./chemical-register-page.cjs');
 const fixture = 'http://127.0.0.1:4311';
 const sample = {
   company_id: 'amt', name: 'Acetone (ทดสอบฉลาก)', chemical_name: 'Propan-2-one', cas_no: '67-64-1', un_no: '1090',
@@ -25,11 +26,10 @@ test('register opens label; real A4 and exact-size PDFs preserve Thai content wi
   await login(page.request);
   const substance = await create(page.request);
   await page.goto('/chemical?company_id=all');
-  const row = page.getByRole('row').filter({ has: page.getByText(sample.name, { exact: true }) });
-  await expect(row.locator('img[alt="ไวไฟ"]')).toHaveAttribute('src', '/ghs/GHS02.png');
-  await expect(row.getByRole('link', { name: `ดาวน์โหลดฉลากของ ${sample.name}` })).toBeVisible();
+  await expect(rowOf(page, sample.name).locator('img[alt="ไวไฟ"]')).toHaveAttribute('src', '/ghs/icon/GHS02.png');
+  const panel = await openSubstance(page, sample.name);
   await page.screenshot({ path: 'test-results/chemical-label-register.png', fullPage: true });
-  await row.getByRole('link', { name: `ดาวน์โหลดฉลากของ ${sample.name}` }).click();
+  await panel.getByRole('link', { name: `ฉลากของ ${sample.name}` }).click();
   await ready(page);
   await expect(page.getByLabel('ปริมาณในภาชนะนี้ (ถ้ามี)')).toHaveValue('');
   await expect(page.getByLabel('ข้อควรระวัง (P)', { exact: true })).toHaveValue(/P403\+P235/);

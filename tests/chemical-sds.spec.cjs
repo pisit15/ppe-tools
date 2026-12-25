@@ -1,4 +1,5 @@
 const {test,expect}=require('@playwright/test');
+const {openSubstance}=require('./chemical-register-page.cjs');
 const fixture='http://127.0.0.1:4311';
 const pdf={name:'provenance-test.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n% Local provenance test only\n%%EOF')};
 const login=async(request,username='audit-admin')=>expect((await request.post('/api/auth/login',{data:{username,password:'local-test-only'}})).status()).toBe(200);
@@ -13,11 +14,12 @@ test('file upload captures actual importer and survives save, reload and another
  await page.locator('input[type=file]').setInputFiles(pdf);
  await expect(page.getByText('ระบบจะบันทึกผู้นำเข้า SDS และเวลาเมื่อบันทึกสารเคมี')).toBeVisible();
  await page.getByRole('button',{name:'บันทึกสารเคมี',exact:true}).click();
- const row=page.getByRole('row').filter({has:page.getByText('SDS provenance file',{exact:true})});
- await expect(row).toContainText('อัปโหลดไฟล์โดย audit-amt');
- await expect(row.locator('time')).toHaveAttribute('datetime',/T.*Z$/);
+ // Saving comes back to the register with the new substance open.
+ const detail=page.locator('#chemical-detail');
+ await expect(detail).toContainText('อัปโหลดไฟล์โดย audit-amt');
+ await expect(detail.locator('time')).toHaveAttribute('datetime',/T.*Z$/);
  await page.reload();
- await expect(row).toContainText('อัปโหลดไฟล์โดย audit-amt');
+ await expect(detail).toContainText('อัปโหลดไฟล์โดย audit-amt');
  await page.screenshot({path:'test-results/chemical-sds-importer-register.png',fullPage:true});
  let saved=(await (await request.get(fixture+'/__test/state')).json()).find(x=>x.name==='SDS provenance file');
  const importer=saved.sds_import;
@@ -35,7 +37,7 @@ test('file upload captures actual importer and survives save, reload and another
  await expect(page.locator('#sds')).toContainText('อัปโหลดไฟล์โดย audit-amt');
  await page.getByLabel('ชื่อทางเคมี',{exact:true}).fill('Edited by admin');
  await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
- await expect(row).toContainText('อัปโหลดไฟล์โดย audit-amt');
+ await expect(detail).toContainText('อัปโหลดไฟล์โดย audit-amt');
  saved=await data(await request.get('/api/chemical/substances/'+saved.id));
  expect(saved.sds_import).toEqual(importer);
  await page.goto(`/chemical/${saved.id}/edit?company_id=amt`);
@@ -43,7 +45,7 @@ test('file upload captures actual importer and survives save, reload and another
  await page.locator('input[type=file]').setInputFiles({...pdf,name:'replacement.pdf'});
  await expect(page.locator('#sds')).not.toContainText('อัปโหลดไฟล์โดย audit-amt');
  await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
- await expect(row).toContainText('อัปโหลดไฟล์โดย Local test admin');
+ await expect(detail).toContainText('อัปโหลดไฟล์โดย Local test admin');
  saved=await data(await request.get('/api/chemical/substances/'+saved.id));
  expect(saved.sds_import.account_table).toBe('admin_accounts');
  expect(saved.sds_import.imported_at).not.toBe(importer.imported_at);
@@ -59,8 +61,7 @@ test('links are attributed on change, legacy SDS stays unknown, and removal clea
  await expect(page.locator('#sds')).toContainText('ไม่พบประวัติผู้นำเข้า SDS');
  await page.getByLabel('ลิงก์ SDS จากผู้ผลิต').fill('https://example.com/new-sds.pdf');
  await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
- const row=page.getByRole('row').filter({has:page.getByText('Test Acetone',{exact:true})});
- await expect(row).toContainText('เพิ่มลิงก์โดย Local test admin');
+ await expect(page.locator('#chemical-detail')).toContainText('เพิ่มลิงก์โดย Local test admin');
  old=await data(await request.get('/api/chemical/substances/'+old.id));
  const importer=old.sds_import;expect(importer.username).toBe('audit-admin');expect(importer.method).toBe('link');
  await login(request,'audit-amt');
@@ -71,8 +72,10 @@ test('links are attributed on change, legacy SDS stays unknown, and removal clea
  old=await data(await request.put('/api/chemical/substances/'+old.id,{data:{sds_url:null,sds_file_path:null,expected_updated_at:old.updated_at}}));
  expect(old.sds_import).toBeNull();
  await page.goto('/chemical?company_id=amt');
- await expect(row).not.toContainText('เพิ่มลิงก์โดย');
- await expect(row).not.toContainText('ไม่พบประวัติผู้นำเข้า');
+ const detail=await openSubstance(page,'Test Acetone');
+ await expect(detail).toContainText('ยังไม่มีไฟล์ SDS');
+ await expect(detail).not.toContainText('เพิ่มลิงก์โดย');
+ await expect(detail).not.toContainText('ไม่พบประวัติผู้นำเข้า');
 });
 
 test('untrusted uploads cannot be attached; scope and receipt failure prevent false attribution',async({request})=>{
@@ -104,7 +107,8 @@ test('mobile tap opens original SDS through a native link without asynchronous p
   const original=await data(await context.request.get('/api/chemical/substances/11111111-1111-4111-8111-111111111111'));
   await data(await context.request.put('/api/chemical/substances/'+original.id,{data:{sds_url:documentUrl,expected_updated_at:original.updated_at}}));
   await page.goto('/chemical?company_id=amt');
-  const link=page.getByRole('link',{name:'เปิด SDS ฉบับจริงของ Test Acetone (แท็บใหม่)',exact:true});
+  await page.getByRole('list',{name:'สารเคมี'}).getByRole('button',{name:/Test Acetone/}).tap();
+  const link=page.getByRole('dialog',{name:'Test Acetone'}).getByRole('link',{name:'เปิด SDS ฉบับจริงของ Test Acetone (แท็บใหม่)',exact:true});
   await expect(link).toHaveAttribute('href','/sds/11111111-1111-4111-8111-111111111111');
   await expect(link).toHaveAttribute('target','_blank');
   const popupPromise=page.waitForEvent('popup');await link.tap();const popup=await popupPromise;

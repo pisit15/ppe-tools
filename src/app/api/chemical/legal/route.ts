@@ -26,6 +26,8 @@ export async function GET(request: NextRequest) {
       if (error) throw error;
       if (!data) throw new AccessError('ไม่พบรายการในบริษัทที่เลือก', 404);
       const composition = checkRegisteredProduct(catalog, data);
+      // The register's detail panel shows only how many entries matched, not the entries themselves.
+      if (params.get('counts') === '1') return NextResponse.json({ counts: composition.counts, checked_cas_count: composition.checked_cas_count, missing_cas_count: composition.missing_cas_count });
       return NextResponse.json({ ...summary, substance: { ...data, has_sds: !!(data.sds_file_path || data.sds_url) }, composition, check: composition.parts.find(p => p.kind === 'product')?.check || null, identityWarning: composition.checked_cas_count ? null : 'ยังไม่มี CAS ที่ใช้ค้นหาได้ เพิ่มองค์ประกอบจาก SDS ข้อ 3 ในหน้าแก้ไขสารเคมี' });
     }
     if (params.get('mode') === 'register') {

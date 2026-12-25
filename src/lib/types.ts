@@ -260,6 +260,27 @@ export type ChemSubstance = {
   chem_storage_areas?: Pick<ChemStorageArea, 'id' | 'name'> | null;
 };
 
+/**
+ * One row of the chemical register (GET /api/chemical/substances?view=register): what the list, its filters and its
+ * checks need. First aid, spill, fire, PPE and the other long texts are loaded when a substance is opened.
+ */
+export type ChemRegisterRow = Pick<ChemSubstance,
+  'id' | 'company_id' | 'document_code' | 'name' | 'chemical_name' | 'cas_no' | 'un_no' | 'supplier' | 'usage_purpose' | 'physical_state'
+  | 'ghs_pictograms' | 'signal_word' | 'h_codes' | 'storage_class' | 'storage_area_id' | 'storage_location' | 'quantity' | 'unit'
+  | 'sds_revision_date' | 'is_demo' | 'created_at' | 'updated_at'> & {
+  area_name: string | null;
+  has_sds: boolean;
+  /** Ingredients of SDS section 3: [name, CAS, concentration as written]. */
+  parts: [string, string, string][];
+  /** Storage class the system would propose; a person still has to accept it. */
+  suggested_class: StorageClassCode | null;
+  /** The label page would allow this one to be downloaded as it stands. */
+  label_ready: boolean;
+};
+
+/** One change of a bulk edit (PUT /api/chemical/substances). */
+export type ChemBulkAreaItem = { id: string; expected_updated_at: string; storage_area_id: string | null };
+
 /** เบอร์ฉุกเฉินที่แต่ละบริษัทกำหนดเอง — แสดงท้ายโปสเตอร์ SDS ทุกใบของบริษัทนั้น */
 export type ChemEmergencyContact = { label: string; phone: string };
 

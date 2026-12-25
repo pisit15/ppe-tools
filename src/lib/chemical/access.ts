@@ -4,11 +4,17 @@ import { getSupabaseServer } from '@/lib/supabase';
 import { AccessError, assertCompany, type ToolsActor } from '@/lib/toolsSession';
 import { sanitizeSubstance } from './sanitize';
 import { sdsImporter, sdsSourceKey } from './sds-provenance';
+import { fromBuddhistYear, sdsDateProblem } from './register';
 
 export async function assertExistingCompany(companyId: string) {
   const { data, error } = await getSupabaseServer().from('company_settings').select('company_id').eq('company_id', companyId).maybeSingle();
   if (error) throw error;
   if (!data) throw new AccessError('ไม่พบบริษัทที่เลือก', 400);
+}
+export async function assertStorageArea(areaId: string, companyId: string) {
+  const { data, error } = await getSupabaseServer().from('chem_storage_areas').select('id').eq('id', areaId).eq('company_id', companyId).eq('is_active', true).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new AccessError('พื้นที่จัดเก็บไม่อยู่ในบริษัทนี้หรือถูกปิดใช้งาน', 400);
 }
 export async function prepareSubstance(body: Record<string, unknown>, actor: ToolsActor, existing?: ChemSubstance) {
   const companyId = existing?.company_id || body.company_id;
@@ -24,11 +30,7 @@ export async function prepareSubstance(body: Record<string, unknown>, actor: Too
   } catch (error) { throw new AccessError(error instanceof Error ? error.message : 'ข้อมูลองค์ประกอบไม่ถูกต้อง', 400); }
   if ((!existing || clean.name !== undefined) && !clean.name?.trim()) throw new AccessError('กรุณาระบุชื่อสารเคมี', 400);
   const areaId = clean.storage_area_id === undefined ? existing?.storage_area_id : clean.storage_area_id;
-  if (areaId) {
-    const { data, error } = await db.from('chem_storage_areas').select('id').eq('id', areaId).eq('company_id', companyId).eq('is_active', true).maybeSingle();
-    if (error) throw error;
-    if (!data) throw new AccessError('พื้นที่จัดเก็บไม่อยู่ในบริษัทนี้หรือถูกปิดใช้งาน', 400);
-  }
+  if (areaId) await assertStorageArea(areaId, companyId);
   if (clean.sds_file_path) assertSdsPath(clean.sds_file_path, companyId);
   if (clean.sds_url) {
     try { const u = new URL(clean.sds_url); if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) throw new Error(); }
@@ -54,6 +56,11 @@ export async function prepareSubstance(body: Record<string, unknown>, actor: Too
   }
   if (clean.quantity != null && (!Number.isFinite(clean.quantity) || clean.quantity < 0)) throw new AccessError('ปริมาณต้องเป็นศูนย์หรือมากกว่า', 400);
   if (clean.sds_revision_date && (!/^\d{4}-\d{2}-\d{2}$/.test(clean.sds_revision_date) || !Number.isFinite(Date.parse(clean.sds_revision_date)) || new Date(clean.sds_revision_date).toISOString().slice(0,10) !== clean.sds_revision_date)) throw new AccessError('วันที่ SDS ไม่ถูกต้อง', 400);
+  // A Buddhist year typed into a Christian-year field. Only a new value is refused, so older records can still be edited.
+  if (clean.sds_revision_date && clean.sds_revision_date !== existing?.sds_revision_date && sdsDateProblem(clean.sds_revision_date) === 'year') {
+    const meant = fromBuddhistYear(clean.sds_revision_date);
+    throw new AccessError(`ปีของวันที่ SDS ไม่ถูกต้อง (${clean.sds_revision_date.slice(0, 4)})${meant ? ` ถ้าเป็นปี พ.ศ. ให้ใส่ ค.ศ. ${meant.slice(0, 4)}` : ''}`, 400);
+  }
   const aiFields = [...new Set([...(existing?.ai_filled_fields || []), ...(Array.isArray(body.ai_filled_fields) ? body.ai_filled_fields.filter((v): v is string => typeof v === 'string' && v in clean) : [])])];
   const changed = !existing || Object.entries(clean).some(([k,v]) => !['company_id','created_by','is_active','storage_class_suggested'].includes(k) && JSON.stringify(existing[k as keyof ChemSubstance]) !== JSON.stringify(v));
   const provenanceChanged = aiFields.some(k => !existing?.ai_filled_fields?.includes(k));

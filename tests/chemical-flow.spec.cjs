@@ -1,4 +1,5 @@
 const {test,expect}=require('@playwright/test');
+const {rowOf,openSubstance,gapChip}=require('./chemical-register-page.cjs');
 test.beforeEach(async({request})=>{expect((await request.post('http://127.0.0.1:4311/__test/reset')).ok()).toBe(true);});
 const login=async(request,username='audit-admin')=>{
  const r=await request.post('/api/auth/login',{data:{username,password:'local-test-only'}});
@@ -8,10 +9,11 @@ test('direct company link, quality filters and saving without a review workflow'
  request = page.request;
  await login(request);
  await page.goto('/chemical?company_id=amt');
- await expect(page.getByText('บริษัท AMT',{exact:false})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'ทะเบียนสารเคมี AMT',exact:true})).toBeVisible();
  await expect(page.getByRole('row').filter({has:page.getByText('Test Missing SDS',{exact:true})})).toBeVisible();
  await expect(page.getByRole('row').filter({has:page.getByText('Test AAB Only',{exact:true})})).toHaveCount(0);
- await page.getByRole('button',{name:'ขาด SDS 1',exact:true}).click();
+ await expect(gapChip(page,'ไฟล์ SDS')).toHaveText('ไฟล์ SDS 1');
+ await gapChip(page,'ไฟล์ SDS').click();
  await expect(page.getByRole('row').filter({has:page.getByText('Test Missing SDS',{exact:true})})).toBeVisible();
  await expect(page.getByRole('row').filter({has:page.getByText('Test Acetone',{exact:true})})).toHaveCount(0);
  await page.getByRole('button',{name:'ล้างตัวกรอง'}).click();
@@ -29,13 +31,13 @@ test('direct company link, quality filters and saving without a review workflow'
  const state=await (await request.get('http://127.0.0.1:4311/__test/state')).json();
  const row=state.find(x=>x.name==='Integration saved to AMT');
  expect(row.company_id).toBe('amt');expect(row.review_status).toBe('unreviewed');expect(row.reviewed_by).toBeNull();
- await page.getByRole('link',{name:'แก้ไข Integration saved to AMT',exact:true}).click();
+ await (await openSubstance(page,'Integration saved to AMT')).getByRole('link',{name:'แก้ไข Integration saved to AMT',exact:true}).click();
  await expect(page.getByText('ตรวจทานแล้วโดย audit-admin',{exact:true})).toHaveCount(0);
  await page.getByLabel('ชื่อทางเคมี',{exact:true}).fill('Changed after approval');
  await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
  await expect(page.getByRole('row').filter({has:page.getByText('Integration saved to AMT',{exact:true})})).not.toContainText('ยังไม่ตรวจทาน');
  await page.getByLabel('เลือกบริษัท').selectOption('aab');
- await expect(page.getByText('บริษัท AAB',{exact:false})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'ทะเบียนสารเคมี AAB',exact:true})).toBeVisible();
  await expect(page.getByRole('row').filter({has:page.getByText('Test AAB Only',{exact:true})})).toBeVisible();
  await expect(page.getByRole('row').filter({has:page.getByText('Integration saved to AMT',{exact:true})})).toHaveCount(0);
  await expect(page.getByRole('link',{name:'ตารางเก็บร่วม/แยก'}).first()).toHaveAttribute('href','/chemical/compatibility?company_id=aab');
@@ -109,8 +111,14 @@ test('loading is not empty, failed fetch is recoverable, and fast scope switch i
  await expect(page.getByRole('row').filter({has:page.getByText('Test Acetone',{exact:true})})).toHaveCount(0);
  await page.unroute('**/api/chemical/substances?company_id=amt*');
  await page.route('**/api/chemical/substances?company_id=amt*',route=>route.fulfill({status:500,json:{error:'ทดสอบโหลดไม่สำเร็จ'}}));
+ // The list of AMT arrived meanwhile and is kept for its own company: a failed refresh says so and leaves it readable.
  await page.getByLabel('เลือกบริษัท').selectOption('amt');
+ await expect(page.getByText('รีเฟรชไม่สำเร็จ',{exact:false})).toBeVisible();
+ await expect(rowOf(page,'Test Acetone')).toBeVisible();
+ // With nothing loaded before, the failure is shown instead of an empty register.
+ await page.reload();
  await expect(page.getByText('ทดสอบโหลดไม่สำเร็จ')).toBeVisible();
+ await expect(page.getByText('ยังไม่มีสารเคมีในทะเบียน',{exact:true})).toHaveCount(0);
  await page.unroute('**/api/chemical/substances?company_id=amt*');
  await page.getByRole('button',{name:'ลองใหม่'}).click();
  await expect(page.getByRole('row').filter({has:page.getByText('Test Acetone',{exact:true})})).toBeVisible();
@@ -127,14 +135,14 @@ test('AI provenance survives reopening without review controls; demo restoration
  await expect(page.getByLabel('ชื่อทางเคมี',{exact:true})).toHaveValue('AI chemical');
  await expect(page.getByLabel('ชื่อสารเคมี / ชื่อทางการค้า *',{exact:true})).toHaveValue('Human named chemical');
  await page.getByRole('button',{name:'บันทึกสารเคมี',exact:true}).click();
- await expect(page.getByText('Human named chemical',{exact:true})).toBeVisible();
+ await expect(rowOf(page,'Human named chemical')).toBeVisible();
  let row=(await (await request.get('http://127.0.0.1:4311/__test/state')).json()).find(x=>x.name==='Human named chemical');
  expect(row.review_status).toBe('unreviewed');expect(row.ai_filled_fields).toContain('chemical_name');expect(row.ai_filled_fields).not.toContain('name');
- await page.getByRole('link',{name:'แก้ไข Human named chemical',exact:true}).click();
+ await (await openSubstance(page,'Human named chemical')).getByRole('link',{name:'แก้ไข Human named chemical',exact:true}).click();
  await expect(page.getByText('มีข้อมูลจาก AI',{exact:false})).toBeVisible();
  await expect(page.getByRole('checkbox',{name:'ฉันตรวจทานข้อมูลกับ SDS ต้นฉบับแล้ว',exact:false})).toHaveCount(0);
  await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
- await expect(page.getByText('Human named chemical',{exact:true})).toBeVisible();
+ await expect(rowOf(page,'Human named chemical')).toBeVisible();
  row=(await (await request.get('/api/chemical/substances/'+row.id)).json()).data;
  expect(row.review_status).toBe('unreviewed');expect(row.ai_filled_fields).toContain('chemical_name');
  const same=await request.put('/api/chemical/substances/'+row.id,{data:{name:row.name,expected_updated_at:row.updated_at}});expect(same.ok()).toBe(true);row=(await same.json()).data;expect(row.review_status).toBe('unreviewed');

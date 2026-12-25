@@ -1,5 +1,4 @@
-import type { ChemSubstance } from '@/lib/types';
-import { labelDraft, labelLayout, type LabelDraft, type LabelOptions } from './label';
+import { labelDraft, labelLayout, type LabelDraft, type LabelOptions, type LabelSource } from './label';
 import { LABEL_PPE, type LabelPpeCode } from './ppe';
 
 export type SavedLabelDraft = Omit<LabelDraft, 'demo' | 'sdsUrl'>;
@@ -19,7 +18,7 @@ export function labelSnapshot(draft: LabelDraft, options: LabelOptions): LabelSn
     pageOrientation: options.pageOrientation, content: options.content, includeQr: options.includeQr, qrSize: options.qrSize ?? 16, showPpeCaptions: options.showPpeCaptions ?? true,
   } };
 }
-export function restoreLabel(snapshot: LabelSnapshot, substance: ChemSubstance): LabelDraft {
+export function restoreLabel(snapshot: LabelSnapshot, substance: LabelSource): LabelDraft {
   const current = labelDraft(substance);
   return { ...snapshot.draft, ppe: snapshot.draft.ppe || [], demo: current.demo, sdsUrl: current.sdsUrl };
 }

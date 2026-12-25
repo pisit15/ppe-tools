@@ -1,6 +1,5 @@
 'use client';
 
-import { ghsPictogram } from '@/lib/chemical/ghs';
 import { storageClassDef } from '@/lib/chemical/storage-classes';
 import type { StorageClassDef } from '@/lib/chemical/storage-classes';
 
@@ -30,20 +29,6 @@ export const GROUP_COLORS: Record<StorageClassDef['group'], { bg: string; fg: st
   other: { bg: '#f3f4f6', fg: '#374151' },
 };
 
-export function GhsIcons({ codes, size = 28 }: { codes: string[]; size?: number }) {
-  if (!codes || codes.length === 0) return <span className="text-xs text-gray-600">—</span>;
-  return (
-    <span className="inline-flex items-center gap-1.5 flex-wrap min-w-20 max-w-32">
-      {[...new Set(codes)].map(c => {
-        const p = ghsPictogram(c);
-        if (!p) return null;
-        // eslint-disable-next-line @next/next/no-img-element
-        return <img key={c} src={p.file} alt={p.nameTh} title={`${c} ${p.nameTh}`} width={size} height={size} style={{ width: size, height: size }} />;
-      })}
-    </span>
-  );
-}
-
 export function StorageClassChip({ code, showName = false }: { code: string | null | undefined; showName?: boolean }) {
   const def = storageClassDef(code);
   if (!def) return <span className="text-xs text-gray-600" title="ยังไม่ระบุประเภทการจัดเก็บ">ยังไม่ระบุ</span>;
@@ -52,16 +37,6 @@ export function StorageClassChip({ code, showName = false }: { code: string | nu
     <span title={`${def.code} ${def.nameTh}`} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold whitespace-nowrap"
       style={{ background: col.bg, color: col.fg }}>
       {def.code}{showName && <span className="font-normal">· {def.nameTh}</span>}
-    </span>
-  );
-}
-
-export function SignalWordBadge({ word }: { word: string | null | undefined }) {
-  if (!word || word === 'None') return <span className="text-xs text-gray-600">—</span>;
-  const danger = word === 'Danger';
-  return (
-    <span className="px-2 py-0.5 rounded text-[11px] font-bold" style={{ background: danger ? '#fee2e2' : '#fef3c7', color: danger ? '#b91c1c' : '#b45309' }}>
-      {danger ? 'อันตราย' : 'ระวัง'}
     </span>
   );
 }

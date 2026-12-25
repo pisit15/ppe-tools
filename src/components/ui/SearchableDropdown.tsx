@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Search } from 'lucide-react';
 
-export interface DropdownOption { value: string; label: string; hint?: string }
+/** `tag` stands before the label, for example a coloured code. `keywords` are more words that find the option. */
+export interface DropdownOption { value: string; label: string; hint?: string; tag?: ReactNode; keywords?: string }
 
 /** Picker for lists too long for a native select: type to narrow it, arrows and Enter to choose, Escape to leave. */
 export default function SearchableDropdown({ id, value, options, onChange, ariaLabel, placeholder = 'เลือก', searchPlaceholder = 'พิมพ์เพื่อค้นหา', invalid = false, disabled = false, className = '' }: {
@@ -29,7 +30,7 @@ export default function SearchableDropdown({ id, value, options, onChange, ariaL
   const chosen = options.find(o => o.value === value);
   const shown = useMemo(() => {
     const words = term.toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? options.filter(o => { const text = `${o.label} ${o.hint || ''}`.toLowerCase(); return words.every(w => text.includes(w)); }) : options;
+    return words.length ? options.filter(o => { const text = `${o.label} ${o.hint || ''} ${o.keywords || ''}`.toLowerCase(); return words.every(w => text.includes(w)); }) : options;
   }, [options, term]);
 
   const show = () => { setTerm(''); setActive(Math.max(0, options.findIndex(o => o.value === value))); setOpen(true); };
@@ -69,7 +70,7 @@ export default function SearchableDropdown({ id, value, options, onChange, ariaL
     <>
       <button ref={button} id={id} type="button" disabled={disabled} aria-label={`${ariaLabel}: ${chosen?.label || 'ยังไม่ได้เลือก'}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? hide(false) : show())}
         className={`flex min-h-10 w-full items-center gap-2 rounded-lg border bg-white px-2.5 py-1.5 text-left ${invalid ? 'border-[#B25E00]' : 'border-[#CDD5DE]'} disabled:bg-gray-50 ${className}`}>
-        <span className={`min-w-0 flex-1 ${chosen ? 'text-gray-900' : 'text-gray-500'}`}>{chosen?.label || placeholder}</span>
+        <span className={`min-w-0 flex-1 ${chosen ? 'text-gray-900' : 'text-gray-500'}`}>{chosen?.tag && <span className="mr-2">{chosen.tag}</span>}{chosen?.label || placeholder}</span>
         <ChevronDown size={14} className="shrink-0 text-gray-500" aria-hidden="true" />
       </button>
       {open && createPortal(
@@ -82,7 +83,7 @@ export default function SearchableDropdown({ id, value, options, onChange, ariaL
             {shown.map((o, i) => (
               <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={o.value === value} data-active={i === active} onPointerMove={() => setActive(i)} onClick={() => pick(o.value)}
                 className={`cursor-pointer rounded-md px-2.5 py-2 ${i === active ? 'bg-[#F0F4F8]' : ''} ${o.value === value ? 'font-semibold text-[#35587D]' : ''}`}>
-                {o.label}{o.hint && <span className="ml-2 text-xs font-normal text-gray-500">{o.hint}</span>}
+                {o.tag && <span className="mr-2">{o.tag}</span>}{o.label}{o.hint && <span className="ml-2 text-xs font-normal text-gray-500">{o.hint}</span>}
               </li>
             ))}
             {!shown.length && <li className="px-2.5 py-3 text-gray-500">ไม่พบ “{term}”</li>}

@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openSubstance } = require('./chemical-register-page.cjs');
 const { randomUUID } = require('node:crypto');
 const id = '11111111-1111-4111-8111-111111111111';
 const foreign = '44444444-4444-4444-8444-444444444444';
@@ -15,7 +16,7 @@ test('save V1, reopen, save V2, recall V1 as V3, reset from fresh registry witho
   await login(page.request);
   const before = (await (await page.request.get(root)).json()).data;
   await page.goto('/chemical?company_id=amt');
-  await page.getByRole('link', { name: `ดาวน์โหลดฉลากของ ${before.name}`, exact: true }).click();
+  await (await openSubstance(page, before.name)).getByRole('link', { name: `ฉลากของ ${before.name}`, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/chemical/${id}/label$`));
   const name = page.getByLabel('ชื่อสารเคมี / ผลิตภัณฑ์', {exact:true});
   const save = page.getByRole('button', {name:'บันทึกเป็นเวอร์ชันใหม่',exact:true});

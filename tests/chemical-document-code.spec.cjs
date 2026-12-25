@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { rowOf, openSubstance } = require('./chemical-register-page.cjs');
 const id = '11111111-1111-4111-8111-111111111111';
 const second = '22222222-2222-4222-8222-222222222222';
 const foreign = '44444444-4444-4444-8444-444444444444';
@@ -20,33 +21,41 @@ test.beforeEach(async ({ request }) => {
 test('company document codes save through form, sort naturally both ways with blanks last, and search', async ({ page }) => {
   await login(page.request);
   await page.goto('/chemical?company_id=amt');
-  await page.getByRole('link', { name: 'แก้ไข Test Acetone', exact: true }).click();
+  const edit = async () => (await openSubstance(page, 'Test Acetone')).getByRole('link', { name: 'แก้ไข Test Acetone', exact: true }).click();
+  await edit();
   await page.getByLabel('รหัส / หมายเลขเอกสาร', { exact: true }).fill('  SDS-10  ');
   await page.getByRole('button', { name: 'บันทึกการแก้ไข', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: 'Test Acetone' })).toContainText('SDS-10');
+  await expect(rowOf(page, 'Test Acetone')).toContainText('SDS-10');
   expect((await get(page.request)).document_code).toBe('SDS-10');
   await page.reload();
-  await page.getByRole('link', { name: 'แก้ไข Test Acetone', exact: true }).click();
+  await edit();
   await expect(page.getByLabel('รหัส / หมายเลขเอกสาร', { exact: true })).toHaveValue('SDS-10');
   expect((await update(page.request, second, { document_code: 'SDS-2' })).status()).toBe(200);
   expect((await page.request.post(root, { data: { company_id: 'amt', name: 'First document', document_code: 'SDS-001' } })).status()).toBe(201);
   await page.goto('/chemical?company_id=amt');
-  const sort = page.getByRole('button', { name: /^รหัส \/ เลขเอกสาร/ });
-  const codes = page.locator('tbody tr td:first-child');
-  await expect(page.locator('thead th').first()).toHaveAttribute('aria-sort', 'ascending');
-  await expect(codes).toHaveText(['SDS-001', 'SDS-2', 'SDS-10', '—']);
+  const column = page.getByRole('columnheader', { name: 'รหัสเอกสาร' });
+  const sort = column.getByRole('button');
+  const codes = page.locator('tbody tr td:nth-child(2)');
+  await expect(column).toHaveAttribute('aria-sort', 'ascending');
+  await expect(codes).toHaveText(['SDS-001', 'SDS-2', 'SDS-10', 'ไม่มีรหัส']);
   await sort.click();
-  await expect(page.locator('thead th').first()).toHaveAttribute('aria-sort', 'descending');
-  await expect(codes).toHaveText(['SDS-10', 'SDS-2', 'SDS-001', '—']);
+  await expect(column).toHaveAttribute('aria-sort', 'descending');
+  await expect(codes).toHaveText(['SDS-10', 'SDS-2', 'SDS-001', 'ไม่มีรหัส']);
   await page.getByLabel('ค้นหาสารเคมี', { exact: true }).fill('sds-2');
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('tbody tr')).toContainText('Test Missing SDS');
   await page.getByLabel('ค้นหาสารเคมี', { exact: true }).fill('');
+  await expect(page.locator('tbody tr')).toHaveCount(4);
   await sort.click();
   await page.screenshot({ path: 'test-results/chemical-document-codes-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await expect(codes).toHaveText(['SDS-001', 'SDS-2', 'SDS-10', '—']);
+  // On a phone the list keeps the same order, and the code is on the opened sheet.
+  const list = page.getByRole('list', { name: 'สารเคมี' }).getByRole('button');
+  await expect(list).toHaveCount(4);
+  await expect(list.first()).toContainText('First document');
+  await list.first().click();
+  await expect(page.getByRole('dialog', { name: 'First document' })).toContainText('SDS-001');
 });
 
 test('partial edits preserve document code, explicit clear works, invalid values and foreign tenants are rejected', async ({ request }) => {
@@ -82,18 +91,18 @@ test('new posters inherit the registry code while saved revisions retain their d
   await expect(page.getByLabel('รหัสเอกสาร SDS', { exact: true })).toHaveValue('SDS-002');
 });
 
-test('changing document-code order resets pagination and sorts the full filtered register', async ({ page }) => {
+test('document-code order sorts the full filtered register, not only the rows already shown', async ({ page }) => {
   await login(page.request);
-  for (let n = 1; n <= 32; n++) {
-    expect((await page.request.post(root, { data: { company_id: 'amt', name: `Bulk ${String(n).padStart(2, '0')}`, document_code: `DOC-${33-n}` } })).status()).toBe(201);
+  for (let n = 1; n <= 45; n++) {
+    expect((await page.request.post(root, { data: { company_id: 'amt', name: `Bulk ${String(n).padStart(2, '0')}`, document_code: `DOC-${46-n}` } })).status()).toBe(201);
   }
   await page.goto('/chemical?company_id=amt');
   await page.getByLabel('ค้นหาสารเคมี', { exact: true }).fill('Bulk');
-  await page.getByRole('button', { name: 'ถัดไป →', exact: true }).click();
-  await expect(page.getByText('หน้า 2/2', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /^รหัส \/ เลขเอกสาร/ }).click();
-  await expect(page.getByText('หน้า 1/2', { exact: true })).toBeVisible();
-  await expect(page.locator('tbody tr td:first-child')).toHaveText(Array.from({ length: 30 }, (_, i) => `DOC-${32-i}`));
-  await page.getByRole('button', { name: 'ถัดไป →', exact: true }).click();
-  await expect(page.locator('tbody tr td:first-child')).toHaveText(['DOC-2', 'DOC-1']);
+  const codes = page.locator('tbody tr td:nth-child(2)');
+  await expect(page.getByText('พบ 45 จาก 48', { exact: true })).toBeVisible();
+  await expect(codes).toHaveText(Array.from({ length: 40 }, (_, i) => `DOC-${i + 1}`));
+  await page.getByRole('columnheader', { name: 'รหัสเอกสาร' }).getByRole('button').click();
+  await expect(codes).toHaveText(Array.from({ length: 40 }, (_, i) => `DOC-${45 - i}`));
+  await page.getByRole('button', { name: 'แสดงอีก 5 รายการ', exact: true }).click();
+  await expect(codes).toHaveText(Array.from({ length: 45 }, (_, i) => `DOC-${45 - i}`));
 });

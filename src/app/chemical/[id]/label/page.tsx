@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { ArrowLeft, Download, FileDown, LoaderCircle, Ruler } from 'lucide-react';
 import type { ChemSubstance } from '@/lib/types';
 import { useChemicalData } from '@/lib/chemical/useChemicalData';
+import { registerHref } from '@/lib/chemical/register-store';
 import { GHS_PICTOGRAMS, SIGNAL_WORDS } from '@/lib/chemical/ghs';
 import { LabelPpePicker } from '../../components/LabelPpePicker';
 import { labelLayout, labelProblems, type LabelDraft, type LabelOptions } from '@/lib/chemical/label';
@@ -76,7 +77,7 @@ function LabelEditor({ substance, history }: { substance: ChemSubstance; history
   }
 
   return <div className="max-w-7xl mx-auto text-gray-900">
-    <Link href={`/chemical?company_id=${encodeURIComponent(substance.company_id)}`} onClick={e => { if (!versionState.discardOK()) e.preventDefault(); }} className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-purple-700 mb-5"><ArrowLeft size={16} /> กลับทะเบียนสารเคมี</Link>
+    <Link href={registerHref(substance.company_id)} onClick={e => { if (!versionState.discardOK()) e.preventDefault(); }} className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-purple-700 mb-5"><ArrowLeft size={16} /> กลับทะเบียนสารเคมี</Link>
     <header className="flex items-start gap-3 mb-6">
       <div className="p-3 rounded-2xl bg-purple-100 text-purple-700"><FileDown size={28} /></div>
       <div><h1 className="text-2xl font-bold">ฉลากสารเคมี PDF</h1><p className="text-sm text-gray-600 mt-1">{substance.name} · {substance.company_id.toUpperCase()}</p></div>

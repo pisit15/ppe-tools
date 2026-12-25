@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { openSubstance } = require("./chemical-register-page.cjs");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const id = "11111111-1111-4111-8111-111111111111",
@@ -29,11 +30,8 @@ test("user saves AAB Rev1/2/3, reopens on another device, resets without changin
   await login(page.request);
   const before = (await (await page.request.get(root)).json()).data;
   await page.goto("/chemical?company_id=amt");
-  await page
-    .getByRole("link", {
-      name: `โปสเตอร์สรุป SDS ของ ${before.name}`,
-      exact: true,
-    })
+  await (await openSubstance(page, before.name))
+    .getByRole("link", { name: `โปสเตอร์ของ ${before.name}`, exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`/chemical/${id}/poster$`));
   await page

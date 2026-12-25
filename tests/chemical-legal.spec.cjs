@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openSubstance } = require('./chemical-register-page.cjs');
 const catalog = require('../data/chemical-legal/catalog-2026-10-09-v2.json');
 const substanceId = '11111111-1111-4111-8111-111111111111';
 const context = { purpose: 'Industrial cleaning; checked SDS and six-month possession log', concentration: '99', concentration_unit: '%w/w', reporting_period: '2569-1', reporting_scope: 'in', possessed_100kg: 'yes', workplace_exposure: 'yes' };
@@ -27,7 +28,7 @@ test('register → verified legal reference → source and CSV, without assessme
   await login(page.request);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/chemical?company_id=amt');
-  await page.getByRole('link', { name: 'ตรวจสอบกฎหมายของ Test Acetone', exact: true }).click();
+  await (await openSubstance(page, 'Test Acetone')).getByRole('link', { name: 'ดูข้อกฎหมาย', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'ตรวจสอบกฎหมายสารเคมี' })).toBeVisible();
   await expect(page.getByText('จับคู่ด้วย CAS 67-64-1')).toBeVisible();
   await page.locator('summary').filter({ hasText: 'ชนิดวัตถุอันตราย' }).filter({ hasText: 'บัญชี 5.1 ลำดับ 367' }).click();

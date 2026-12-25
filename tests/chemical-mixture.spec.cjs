@@ -32,13 +32,13 @@ test('AI mixture -> editable components -> persisted product -> ingredient legal
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:'test-results/mixture-form-mobile.png'});
  await page.getByRole('button',{name:'บันทึกสารเคมี',exact:true}).click();
- await expect(page.getByText('PALCOAT test mixture',{exact:true})).toBeVisible();
+ await expect(page.getByRole('dialog',{name:'PALCOAT test mixture'})).toBeVisible();
  const state=await(await page.request.get('http://127.0.0.1:4311/__test/state')).json();
  const saved=state.find(x=>x.name==='PALCOAT test mixture');
  expect(saved.product_type).toBe('mixture');expect(saved.cas_no).toBeNull();expect(saved.components.slice(0,5)).toEqual(components);expect(saved.components[5].concentration_text).toBe('<1%');
  expect(saved.ghs_pictograms).toEqual(['GHS05','GHS06','GHS08']);
  await page.setViewportSize({width:1440,height:1000});
- await page.getByRole('link',{name:'แก้ไข PALCOAT test mixture',exact:true}).click();
+ await page.locator('#chemical-detail').getByRole('link',{name:'แก้ไข PALCOAT test mixture',exact:true}).click();
  await expect(page.getByLabel('ชื่อองค์ประกอบ 6',{exact:true})).toHaveValue('Undisclosed additive');
  await page.goto('/chemical/legal?company_id=amt&substance_id='+saved.id);
  await expect(page.getByRole('heading',{name:'ผลค้นหาตามองค์ประกอบใน SDS'})).toBeVisible();

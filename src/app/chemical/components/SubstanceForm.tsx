@@ -10,6 +10,7 @@ import { STORAGE_CLASSES } from '@/lib/chemical/storage-classes';
 import { StorageClassChip, inputCls, labelCls } from './ui';
 import { SdsImportInfo } from './SdsImportInfo';
 import { sdsSourceKey } from '@/lib/chemical/sds-provenance';
+import { fromBuddhistYear } from '@/lib/chemical/register';
 
 type Props = {
   companyId: string;
@@ -279,7 +280,8 @@ export default function SubstanceForm({ companyId, companyName, areas, initial, 
             </div>
             {extractNotes && <p className="text-xs rounded-lg px-3 py-2" style={{ background: '#fef3c7', color: '#92400e' }}><AlertTriangle size={12} className="inline mr-1" />ข้อสังเกตจาก AI: {extractNotes}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div><label htmlFor="chemical-field-1" className={labelCls}>วันที่ปรับปรุง SDS</label><input id="chemical-field-1" type="date" className={inputCls} value={f.sds_revision_date || ''} onChange={e => set('sds_revision_date', e.target.value || null)} /></div>
+              <div><label htmlFor="chemical-field-1" className={labelCls}>วันที่ปรับปรุง SDS</label><input id="chemical-field-1" type="date" className={inputCls} value={f.sds_revision_date || ''} onChange={e => set('sds_revision_date', e.target.value || null)} />
+                {fromBuddhistYear(f.sds_revision_date) && <button type="button" onClick={() => set('sds_revision_date', fromBuddhistYear(f.sds_revision_date))} className="mt-1 text-sm text-amber-800 underline text-left">ปี {f.sds_revision_date!.slice(0, 4)} น่าจะเป็น พ.ศ. กดเพื่อเปลี่ยนเป็น {fromBuddhistYear(f.sds_revision_date).slice(0, 4)}</button>}</div>
               <div><label htmlFor="chemical-field-2" className={labelCls}>ภาษาของ SDS</label>
                 <select id="chemical-field-2" className={inputCls} value={f.sds_language || ''} onChange={e => set('sds_language', e.target.value || null)}>
                   <option value="">—</option><option value="th">ไทย</option><option value="en">อังกฤษ</option><option value="other">อื่น ๆ</option>

@@ -1,6 +1,7 @@
 // Compiled-client verification in an isolated browser. Every API response in the
 // page is intercepted; this never logs into production or writes customer data.
 const { chromium, expect } = require("@playwright/test");
+const { openSubstance, registerRow } = require("./chemical-register-page.cjs");
 const fs = require("node:fs"),
   path = require("node:path");
 const base = process.argv[2] || "https://tools.eashe.org";
@@ -98,7 +99,11 @@ templates.push({
           },
         });
       if (p === "/api/chemical/substances")
-        return route.fulfill({ json: { data: [source] } });
+        return route.fulfill({
+          json: { data: [registerRow(source)], demo_count: 0 },
+        });
+      if (p === "/api/chemical/legal")
+        return route.fulfill({ status: 503, json: { error: "not part of this check" } });
       if (p === "/api/chemical/storage-areas")
         return route.fulfill({ json: { data: [] } });
       if (p === `/api/chemical/substances/${source.id}/labels`)
@@ -135,21 +140,19 @@ templates.push({
     const folder = path.join(__dirname, "../.verification/poster");
     fs.mkdirSync(folder, { recursive: true });
     await page.goto(`${base}/chemical?company_id=amt`);
-    const labelLink = page.getByRole("link", {
-      name: `ดาวน์โหลดฉลากของ ${source.name}`,
+    const panel = await openSubstance(page, source.name);
+    const labelLink = panel.getByRole("link", {
+      name: `ฉลากของ ${source.name}`,
       exact: true,
     });
-    const posterLink = page.getByRole("link", {
-      name: `โปสเตอร์สรุป SDS ของ ${source.name}`,
+    const posterLink = panel.getByRole("link", {
+      name: `โปสเตอร์ของ ${source.name}`,
       exact: true,
     });
     await expect(labelLink).toBeVisible();
     await expect(posterLink).toBeVisible();
     await expect(
-      page.getByRole("link", {
-        name: `ตรวจสอบกฎหมายของ ${source.name}`,
-        exact: true,
-      }),
+      panel.getByRole("link", { name: "ดูข้อกฎหมาย", exact: true }),
     ).toBeVisible();
     await expect(
       page.getByText(/ถึงรอบทบทวน|ยังไม่ตรวจทาน|ตั้งนโยบายรอบทบทวน/),
@@ -189,7 +192,9 @@ templates.push({
     await page
       .getByRole("link", { name: "กลับทะเบียนสารเคมี", exact: true })
       .click();
-    await expect(page).toHaveURL(`${base}/chemical?company_id=amt`);
+    await expect(page).toHaveURL(
+      `${base}/chemical?company_id=amt&open=${source.id}`,
+    );
     await posterLink.click();
     await expect(page).toHaveURL(`${base}/chemical/${source.id}/poster`);
     await expect(page.getByLabel("เลือก Rev โปสเตอร์")).toBeVisible();

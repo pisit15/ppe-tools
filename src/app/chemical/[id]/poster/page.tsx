@@ -1,7 +1,7 @@
 "use client";
 export const dynamic = "force-dynamic";
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import { ArrowLeft, FileText, Save, RotateCcw, Settings2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import type { ChemSubstance, ChemCompanySettings } from "@/lib/types";
@@ -17,6 +17,8 @@ import {
   usePosterVersions,
 } from "@/lib/chemical/usePosterVersions";
 import { editPosterText } from "@/lib/chemical/poster-editing";
+import { registerHref } from "@/lib/chemical/register-store";
+import { useGo } from "@/components/ExactAddress";
 import { readPosterImage } from "@/lib/chemical/poster-pdf";
 import { publicSdsUrl } from "@/lib/chemical/label";
 import { GHS_PICTOGRAMS } from "@/lib/chemical/ghs";
@@ -134,7 +136,7 @@ function PosterEditor({ substance, history, templates, settings }: Loaded) {
     { snapshot, pending } = state;
   const d = snapshot.draft;
   const { user } = useAuth();
-  const router = useRouter();
+  const go = useGo();
   const [imageError, setImageError] = useState("");
   const change = <K extends keyof PosterDraft>(key: K, value: PosterDraft[K]) =>
     state.setSnapshot((s) => ({ ...s, draft: { ...s.draft, [key]: value } }));
@@ -163,7 +165,7 @@ function PosterEditor({ substance, history, templates, settings }: Loaded) {
       <button
         onClick={() => {
           if (state.discardOK())
-            router.push(`/chemical?company_id=${substance.company_id}`);
+            go(registerHref(substance.company_id));
         }}
         className="inline-flex gap-2 text-gray-600 items-center mb-5"
       >

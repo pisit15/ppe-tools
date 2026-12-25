@@ -19,6 +19,7 @@ import {
   Scale,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
+import { useGo } from '@/components/ExactAddress';
 
 type NavItem = {
   label: string;
@@ -35,6 +36,7 @@ export default function Sidebar({ mode }: SidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+  const go = useGo();
   const searchParams = useSearchParams();
   const { user, logout } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -87,6 +89,8 @@ export default function Sidebar({ mode }: SidebarProps) {
   const sectionTitle = mode === 'she' ? 'SHE Workforce' : 'Chemical Management';
   const isTeal = mode === 'she';
   const isPurple = mode === 'chemical';
+  // On a phone the bar carries the page title, so the register itself starts with the search box.
+  const titleBar = isPurple && pathname === '/chemical';
   const bgColor = isTeal ? 'bg-teal-900' : 'bg-purple-950';
   const borderColor = isTeal ? 'border-teal-800' : 'border-purple-900';
   const hoverBg = isTeal ? 'hover:bg-teal-800' : 'hover:bg-purple-900';
@@ -104,28 +108,31 @@ export default function Sidebar({ mode }: SidebarProps) {
   const handleCompanyChange = (newId: string) => {
     const params = new URLSearchParams(searchParams.toString());
     params.set('company_id', newId);
-    if (mode === 'chemical') params.delete('substance_id');
-    router.push(`${pathname}?${params.toString()}`);
+    // These point at something that belongs to one company; search and filters may follow to the next one.
+    if (mode === 'chemical') ['substance_id', 'open', 'area', 'demo'].forEach(key => params.delete(key));
+    const href = `${pathname}?${params.toString()}`;
+    if (mode === 'chemical') go(href); else router.push(href);
   };
 
   return (
     <aside
       className={`${
-        mode === 'chemical' ? (isOpen ? 'w-full md:w-64' : 'w-full md:w-20') : (isOpen ? 'w-64' : 'w-20')
+        mode === 'chemical' ? (isOpen ? 'w-full md:w-58' : 'w-full md:w-20') : (isOpen ? 'w-64' : 'w-20')
       } ${bgColor} text-white transition-colors duration-300 shrink-0 ${isPurple ? `sticky top-0 z-30 max-h-dvh md:h-dvh md:self-start ${mobileOpen ? 'h-dvh' : ''}` : 'min-h-screen'} flex flex-col`}
     >
       {/* Header */}
-      <div className={`flex shrink-0 items-center justify-between p-4 border-b ${borderColor}`}>
+      <div className={`flex shrink-0 items-center justify-between border-b ${borderColor} ${titleBar ? 'h-14 pl-4 pr-2 md:h-auto md:p-4' : 'p-4'}`}>
+        {titleBar && <p className="flex min-w-0 items-baseline gap-2.5 md:hidden"><span className="shrink-0 text-lg font-bold">ทะเบียนสารเคมี</span><span className="truncate text-purple-200">{displayCompanyName}</span></p>}
         {isOpen ? (
-          <div className="flex items-center gap-2 min-w-0">
+          <div className={`items-center gap-2 min-w-0 ${titleBar ? 'hidden md:flex' : 'flex'}`}>
             <div className="bg-white rounded-md p-1 flex items-center justify-center shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/ea-logo.svg" alt="EA SHE" width={36} height={27} />
             </div>
-            <h1 className="text-base font-bold truncate">{sectionTitle}</h1>
+            <h1 className={`text-base font-bold ${isPurple ? 'leading-tight' : 'truncate'}`}>{sectionTitle}</h1>
           </div>
         ) : (
-          <div className="bg-white rounded-md p-1 flex items-center justify-center">
+          <div className={`bg-white rounded-md p-1 items-center justify-center ${titleBar ? 'hidden md:flex' : 'flex'}`}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ea-logo.svg" alt="EA SHE" width={32} height={24} />
           </div>
@@ -138,7 +145,7 @@ export default function Sidebar({ mode }: SidebarProps) {
         >
           {isOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
-        {isPurple && <button className="md:hidden p-2 rounded-lg" aria-label={mobileOpen ? 'ปิดเมนู Chemical' : 'เปิดเมนู Chemical'} aria-expanded={mobileOpen} onClick={() => setMobileOpen(v => !v)}>{mobileOpen ? <X size={20} /> : <Menu size={20} />}</button>}
+        {isPurple && <button className={`rounded-lg md:hidden ${titleBar ? 'flex size-11 items-center justify-center' : 'p-2'}`} aria-label={mobileOpen ? 'ปิดเมนู Chemical' : 'เปิดเมนู Chemical'} aria-expanded={mobileOpen} onClick={() => setMobileOpen(v => !v)}>{mobileOpen ? <X size={20} /> : <Menu size={20} />}</button>}
       </div>
       <div className={isPurple ? (mobileOpen ? 'flex' : 'hidden') + ' md:flex flex-col flex-1 min-h-0 overflow-hidden' : 'contents'}>
       {/* Company Selector / Display */}

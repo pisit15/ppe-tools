@@ -21,3 +21,5 @@ Source base: https://www.osha.gov/sites/default/files/inline-images/
 | GHS09.png | image8.png |
 
 Legacy SVG files remain for compatibility with existing URLs; current UI uses PNG artwork.
+
+`icon/` holds the same nine pictograms scaled to 128 × 128 px for lists and filters on screen. Labels, posters and forms keep the original files.

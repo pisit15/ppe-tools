@@ -60,7 +60,12 @@ function statements(codes: string[], dictionary: Record<string, string>) {
   }).join('\n');
 }
 
-export function labelDraft(substance: ChemSubstance): LabelDraft {
+/** What a label is made from. The register checks this much for every row without loading the whole record. */
+const LABEL_FIELDS = ['id', 'name', 'chemical_name', 'cas_no', 'un_no', 'supplier', 'signal_word', 'ghs_pictograms', 'h_codes', 'p_codes', 'is_demo', 'sds_file_path', 'sds_url'] as const;
+export const LABEL_SELECT = [...LABEL_FIELDS, 'emergency_contact'].join(',');
+export type LabelSource = Pick<ChemSubstance, typeof LABEL_FIELDS[number]> & Partial<Pick<ChemSubstance, 'emergency_contact'>>;
+
+export function labelDraft(substance: LabelSource): LabelDraft {
   return {
     name: substance.name,
     identity: [substance.chemical_name, substance.cas_no && `CAS ${substance.cas_no}`, substance.un_no && `UN ${substance.un_no}`].filter(Boolean).join(' · '),
@@ -107,22 +112,34 @@ const SIGNAL_REQUIRED_CODES = new Set([
 ]);
 const hazardCodesIn = (text: string) => [...new Set((text.toUpperCase().match(/H\d{3}/g) || []))];
 
+/**
+ * Signal word against the H codes: not given, must be "Danger", or must be at least "Warning". Shared by the label and
+ * the register. `codes` are the H codes that decide it; for `missing` they are the ones that call for "Danger", if any.
+ */
+export function signalProblem(signal: SignalWord | '' | null | undefined, hazards: string): { kind: 'missing' | 'danger' | 'needed'; codes: string[] } | null {
+  const codes = hazardCodesIn(hazards);
+  const danger = codes.filter(c => DANGER_CODES.has(c));
+  if (!signal) return { kind: 'missing', codes: danger };
+  if (danger.length && signal !== 'Danger') return { kind: 'danger', codes: danger };
+  const needed = codes.filter(c => SIGNAL_REQUIRED_CODES.has(c));
+  return signal === 'None' && needed.length ? { kind: 'needed', codes: needed } : null;
+}
+/** A signal word or a pictogram says "hazardous" but no H code says how. */
+export function hazardsMissing(signal: SignalWord | '' | null | undefined, pictograms: readonly string[], hazards: string): boolean {
+  return (signal === 'Danger' || signal === 'Warning' || pictograms.length > 0) && hazardCodesIn(hazards).length === 0;
+}
+
 /** GHS label completeness checks — every problem blocks the PDF download. */
 export function labelProblems(draft: LabelDraft, options?: LabelOptions) {
   const problems: string[] = [];
   if (!draft.name.trim()) problems.push('กรอกชื่อสารเคมี');
-  if (!draft.signal) problems.push('ระบุคำสัญญาณตาม SDS (หรือเลือกไม่มีคำสัญญาณ)');
-  const codes = hazardCodesIn(draft.hazards);
-  const hasSignal = draft.signal === 'Danger' || draft.signal === 'Warning';
-  if ((hasSignal || draft.pictograms.length > 0) && codes.length === 0) {
+  const signal = signalProblem(draft.signal, draft.hazards);
+  if (signal?.kind === 'missing') problems.push('ระบุคำสัญญาณตาม SDS (หรือเลือกไม่มีคำสัญญาณ)');
+  if (hazardsMissing(draft.signal, draft.pictograms, draft.hazards)) {
     problems.push('มีคำสัญญาณหรือรูปสัญลักษณ์อันตราย แต่ยังไม่มีข้อความแสดงอันตราย (รหัส H) — เติมจาก SDS ข้อ 2');
   }
-  const dangerCodes = codes.filter(c => DANGER_CODES.has(c));
-  if (dangerCodes.length && draft.signal !== 'Danger') {
-    problems.push(`คำสัญญาณต้องเป็น "อันตราย (Danger)" เพราะมี ${dangerCodes.slice(0, 3).join(', ')}`);
-  } else if (draft.signal === 'None' && codes.some(c => SIGNAL_REQUIRED_CODES.has(c))) {
-    problems.push('รหัส H ที่ระบุต้องมีคำสัญญาณ — เลือก "ระวัง (Warning)" หรือ "อันตราย (Danger)" ตาม SDS');
-  }
+  if (signal && signal.kind !== 'needed' && signal.codes.length) problems.push(`คำสัญญาณต้องเป็น "อันตราย (Danger)" เพราะมี ${signal.codes.slice(0, 3).join(', ')}`);
+  if (signal?.kind === 'needed') problems.push('รหัส H ที่ระบุต้องมีคำสัญญาณ — เลือก "ระวัง (Warning)" หรือ "อันตราย (Danger)" ตาม SDS');
   if (!draft.supplier.trim()) problems.push('กรอกชื่อผู้ผลิต/ผู้จำหน่าย (ข้อมูลบังคับบนฉลาก GHS)');
   if ([draft.hazards, ...(options?.content === 'compact' ? [] : [draft.precautions])].some(t => t.includes(MISSING_LABEL_TEXT))) problems.push('เติมข้อความของรหัสที่ระบบไม่มีข้อมูลให้ครบตาม SDS');
   return problems;

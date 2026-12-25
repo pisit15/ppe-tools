@@ -8,10 +8,12 @@ import LegalSourceLinks from './LegalSourceLinks';
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Search, Scale } from 'lucide-react';
 import { useCompanyScope } from '@/lib/chemical/useCompanyScope';
 import { useChemicalData } from '@/lib/chemical/useChemicalData';
+import { registerHref } from '@/lib/chemical/register-store';
+import { useGo } from '@/components/ExactAddress';
 import { normalizeCas } from '@/lib/chemical/legal/engine';
 import { CATEGORY_LABELS, LEGAL_CATEGORIES, type LegalCandidate, type LegalCheck, type LegalEntry, type LegalRelease, type LegalSource } from '@/lib/chemical/legal/types';
 import { inputCls } from '../components/ui';
@@ -28,8 +30,8 @@ export default function ChemicalLegalPage() {
   return <LegalWorkspace key={q + (params.get('substance_id') || '')} substanceId={params.get('substance_id')} />;
 }
 function LegalWorkspace({ substanceId }: { substanceId: string | null }) {
-  const { q, companyName, isAll } = useCompanyScope();
-  const router = useRouter();
+  const { q, companyId, companyName, isAll } = useCompanyScope();
+  const go = useGo();
   const [mode, setMode] = useState<'register' | 'search' | 'sources'>('register');
   const [text, setText] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -39,14 +41,14 @@ function LegalWorkspace({ substanceId }: { substanceId: string | null }) {
   const result = useChemicalData<LegalResponse>(`/api/chemical/legal${q}${suffix}`, refresh);
   const data = result.data;
   const changeMode = (next: typeof mode) => {
-    if (substanceId) { router.push(`/chemical/legal${q}`); return; }
+    if (substanceId) { go(`/chemical/legal${q}`); return; }
     setMode(next); setCas(''); setSubmitted('');
   };
   const runSearch = (query: string) => { setText(query); setSubmitted(query.trim()); setCas(normalizeCas(query) || ''); };
   return <div className="max-w-[1500px] mx-auto space-y-5 pb-10 text-gray-800">
     <header className="flex flex-wrap gap-4 justify-between items-start">
       <div><div className="flex items-center gap-2"><Scale className="text-purple-700" size={28} /><h1 className="text-2xl font-bold text-gray-950">ตรวจสอบกฎหมายสารเคมี</h1></div><p className="text-sm text-gray-600 mt-2">{companyName} · ค้นหาบัญชีรายชื่อและเงื่อนไขที่เกี่ยวข้อง</p></div>
-      <Link href={`/chemical${q}`} className="legal-btn"><ArrowLeft size={16} /> กลับทะเบียน</Link>
+      <Link href={registerHref(companyId)} className="legal-btn"><ArrowLeft size={16} /> กลับทะเบียน</Link>
     </header>
     <div className="rounded-xl border border-purple-200 bg-purple-50 p-4 text-sm text-purple-950">
       <strong>ข้อมูลกฎหมายและเงื่อนไขการใช้</strong><p className="mt-1">ใช้ผลตรวจเทียบกับกฎหมายที่มีหลักฐานแล้ว พร้อมแสดงต้นฉบับและเงื่อนไขของแต่ละรายการ ส่วนที่ข้อมูลยังไม่ครบระบุแยกไว้ การไม่พบชื่อไม่ได้หมายความว่าไม่มีกฎหมายควบคุม</p>
