@@ -6,9 +6,10 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Printer } from 'lucide-react';
 import { CHANNEL_LABEL, HEALTH_GROUPS, SOURCE_LABEL, healthLabel, itemHealthGroup } from '@/lib/first-aid/health';
 import { healthWatch } from '@/lib/first-aid/health-watch';
+import { registerOf } from '@/lib/first-aid/register';
 import { stockTodo, todoCount } from '@/lib/first-aid/stock-todo';
 import type { FaEvent, FaState } from '@/lib/first-aid/types';
-import { PILE_LABEL, foldName, visitRows, visitsOf, type Visit } from '@/lib/first-aid/visits';
+import { PILE_LABEL, visitRows, visitsOf, type Visit } from '@/lib/first-aid/visits';
 import { FA_GREEN, Spinner, ToastView, bangkokToday, currentPeriod, errMsg, shiftPeriod, thaiDate, thaiPeriod, useFa, useToast } from '../../_components/fa';
 import { VoidTicketModal } from '../../_components/actions';
 import { MonthPaper } from './MonthPaper';
@@ -52,12 +53,12 @@ function ReportPage() {
 
   // The records are asked for alongside the state, not after it.
   const history = useReportHistory(company);
-  const { visits, openings } = useMemo(() => visitsOf(history.events, state ? [...state.items, ...state.archivedItems] : []), [history.events, state]);
+  const register = useMemo(() => registerOf(state ? [...state.employees, ...state.formerEmployees] : []), [state]);
+  const { visits, openings } = useMemo(() => visitsOf(history.events, state ? [...state.items, ...state.archivedItems] : [], register), [history.events, state, register]);
   const cancelled = useMemo(() => { const m = new Map<string, FaEvent[]>(); for (const e of history.events) if (e.kind === 'issue' && e.voided) m.set(e.documentId, [...(m.get(e.documentId) || []), e]); return [...m.values()]; }, [history.events]);
-  const watch = useMemo(() => (state ? healthWatch(visits, state.asOf) : null), [visits, state]);
+  const watch = useMemo(() => (state ? healthWatch(visits, state.asOf, register) : null), [visits, state, register]);
   const todo = useMemo(() => (state ? stockTodo(state, scope) : null), [state, scope]);
   const paperTodo = useMemo(() => (state ? stockTodo(state, scope, period) : null), [state, scope, period]);
-  const registered = useMemo(() => new Set((state?.employees || []).map(e => foldName(e.name))), [state]);
 
   const now = currentPeriod(); const isNow = period === now; const day = Number(bangkokToday().slice(8, 10));
   const first = history.first; const ready = !!state && history.loaded;
@@ -103,7 +104,7 @@ function ReportPage() {
           <MonthPaper key={`${fresh}|${period}`} state={state} visits={visits} events={history.events} first={first} period={period} scope={scope} todo={paperTodo} preview={paper} />
         </>))
           : tab === 'watch' ? (<>
-            <div className="flex flex-col gap-3.5 max-sm:gap-3 print:hidden"><WatchTab key={company} watch={watch} registered={registered} /></div>
+            <div className="flex flex-col gap-3.5 max-sm:gap-3 print:hidden"><WatchTab key={company} watch={watch} register={register} /></div>
             <p className="hidden print:block">หน้าเฝ้าระวังสุขภาพมีชื่อคน จึงไม่ให้พิมพ์ · รายงานสำหรับพิมพ์อยู่ที่ การเบิกยา → ส่งออก → รายงานประจำเดือน A4</p>
           </>) : <StockTab key={fresh} state={state} todo={todo} scope={scope} events={history.events} openings={openings} loadedFrom={history.loaded ? history.from : '9999-12-31'} failed={!!history.error} first={first} startList={params.get('list') === 'moves' ? 'moves' : 'todo'} onDone={done} onCancel={setCancelling} />}
       <VoidTicketModal events={cancelling} onClose={() => setCancelling(null)} onDone={done} />

@@ -8,6 +8,8 @@ import { FA_ANON_DEPARTMENT, FA_ANON_NAME, FA_ICONS, type FaCountInput, type FaD
 import { normalizeName, parseKeywords, pickDefault, suggestKeyword } from './default-images';
 import { itemStatus, openedContainers } from './model';
 import { HEALTH_GROUPS } from './health';
+import { foldName } from './names';
+import { findEmployee, foldCode, namesForQr, registerOf, type NameHit } from './register';
 import { countVisits, upToDay, visitsOf, type Visit } from './visits';
 import { NOTIFY_MAX_PEOPLE, loadNotifySettings, notifyDispense, notifyTest, parsePersonKey, saveNotifySettings } from './notify';
 
@@ -69,36 +71,41 @@ async function allRows(db: DB, table: string, columns: string, companyId: string
   }
 }
 
-export async function companyEmployees(db: DB, companyId: string): Promise<FirstAidEmployee[]> {
-  const company = await allRows(db, 'company_employees', 'id,emp_code,first_name,last_name,department', companyId, { is_active: true });
-  const ppe = await allRows(db, 'ppe_employees', 'id,employee_code,name,department', companyId, { is_active: true });
-  const seen = new Set<string>();
-  const result: FirstAidEmployee[] = [];
-  for (const row of company) {
-    const name = `${row.first_name || ''} ${row.last_name || ''}`.trim();
-    if (!name) continue;
-    const code = String(row.emp_code || '');
-    seen.add(code.toLocaleLowerCase() || name.toLocaleLowerCase());
-    result.push({ id: `company:${row.id}`, code, name, department: String(row.department || '') });
+const REGISTER_COLUMNS = 'id,emp_code,first_name,last_name,department,is_active';
+const PPE_COLUMNS = 'id,employee_code,name,department,is_active';
+/** Cells pasted from Excel carry tabs and double spaces. */
+const oneLine = (value: unknown) => String(value || '').replace(/\s+/g, ' ').trim();
+const fromRegister = (row: Row): FirstAidEmployee => ({ id: `company:${row.id}`, code: oneLine(row.emp_code), name: oneLine(`${row.first_name || ''} ${row.last_name || ''}`), department: oneLine(row.department) });
+const fromPpe = (row: Row): FirstAidEmployee => ({ id: `ppe:${row.id}`, code: oneLine(row.employee_code), name: oneLine(row.name), department: oneLine(row.department) });
+
+/** The company's register first, then whoever only the PPE list has. Two rows with one code and one name are one person. */
+function mergeEmployees(register: Row[], ppe: Row[]): FirstAidEmployee[] {
+  const seen = new Set<string>(); const people: FirstAidEmployee[] = [];
+  for (const [rows, main] of [[register.map(fromRegister), true], [ppe.map(fromPpe), false]] as const) for (const e of rows) {
+    const code = foldCode(e.code); const name = foldName(e.name); if (!name) continue;
+    if (seen.has(`${code}|${name}`) || (!main && seen.has(code || name))) continue;
+    seen.add(`${code}|${name}`).add(code || name); people.push(e);
   }
-  for (const row of ppe) {
-    const name = String(row.name || '').trim(); const code = String(row.employee_code || '');
-    if (!name || seen.has(code.toLocaleLowerCase() || name.toLocaleLowerCase())) continue;
-    seen.add(code.toLocaleLowerCase() || name.toLocaleLowerCase());
-    result.push({ id: `ppe:${row.id}`, code, name, department: String(row.department || '') });
-  }
-  return result.sort((a, b) => a.name.localeCompare(b.name, 'th'));
+  return people.sort((a, b) => a.name.localeCompare(b.name, 'th'));
+}
+/** Who works there now, and who has left: the reports still count a former employee's old tickets as one person. */
+function staffOf(register: Row[], ppe: Row[]) {
+  const those = (active: boolean) => mergeEmployees(register.filter(row => !!row.is_active === active), ppe.filter(row => !!row.is_active === active));
+  return { employees: those(true), formerEmployees: those(false) };
+}
+async function companyStaff(db: DB, companyId: string) {
+  return staffOf(...await Promise.all([allRows(db, 'company_employees', REGISTER_COLUMNS, companyId), allRows(db, 'ppe_employees', PPE_COLUMNS, companyId)]));
 }
 
-/** Department names only (no people) — from the company's employee registers, for the chips on the QR page. */
-export async function companyDepartments(db: DB, companyId: string): Promise<string[]> {
+/** Department names, and how many people the registers hold, without reading who they are — for the chips on the QR page. */
+export async function companyDepartments(db: DB, companyId: string): Promise<{ departments: string[]; people: number }> {
   const [a, b] = await Promise.all([
     db.from('company_employees').select('department').eq('company_id', companyId).eq('is_active', true).limit(2000),
     db.from('ppe_employees').select('department').eq('company_id', companyId).eq('is_active', true).limit(2000),
   ]);
-  const names = new Map<string, number>();
-  for (const row of [...(check(a) || []), ...(check(b) || [])] as Row[]) { const d = String(row.department || '').trim(); if (d) names.set(d, (names.get(d) || 0) + 1); }
-  return [...names.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], 'th')).map(([d]) => d).slice(0, 40);
+  const names = new Map<string, number>(); const rows = [...(check(a) || []), ...(check(b) || [])] as Row[];
+  for (const row of rows) { const d = oneLine(row.department); if (d) names.set(d, (names.get(d) || 0) + 1); }
+  return { departments: [...names.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], 'th')).map(([d]) => d).slice(0, 40), people: rows.length };
 }
 
 export function mapLocation(row: Row) {
@@ -214,21 +221,21 @@ async function companyInfo(db: DB, companyId: string) {
 
 export async function loadFirstAidState(companyId: string, actor: ToolsActor) {
   const db = getSupabaseServer();
-  const [company, locations, items, thresholds, lots, movementResult, inspectionResult, visits, employees, usageResult] = await Promise.all([
+  const [company, locations, items, thresholds, lots, movementResult, inspectionResult, visits, staff, usageResult] = await Promise.all([
     companyInfo(db, companyId), allRows(db, 'fa_locations', LOCATION_COLUMNS, companyId),
     allRows(db, 'fa_items', ITEM_COLUMNS, companyId), allRows(db, 'fa_location_items', THRESHOLD_COLUMNS, companyId),
     allRows(db, 'fa_lots', 'id,item_id,location_id,code,expiry,quantity', companyId),
     db.from('fa_movements').select(MOVEMENT_COLUMNS).eq('company_id', companyId).order('created_at', { ascending: false }).limit(501),
     db.from('fa_inspections').select('*').eq('company_id', companyId).order('created_at', { ascending: false }).limit(200),
     actor.isAdmin ? db.from('fa_visits').select('id,date,person,service,note,time_in,time_out').eq('company_id', companyId).order('created_at', { ascending: false }).limit(200).then(check) : Promise.resolve([]),
-    companyEmployees(db, companyId), db.rpc('fa_usage_summary', { p_company_id: companyId }),
+    companyStaff(db, companyId), db.rpc('fa_usage_summary', { p_company_id: companyId }),
   ]);
   const recentlyClosed = new Date(Date.now() - 30 * 86400000).toISOString();
   const [openReports, closedReports] = await Promise.all([
     db.from('fa_issue_reports').select(ISSUE_REPORT_COLUMNS).eq('company_id', companyId).eq('status', 'open').order('created_at', { ascending: false }).limit(100),
     db.from('fa_issue_reports').select(ISSUE_REPORT_COLUMNS).eq('company_id', companyId).eq('status', 'closed').gte('closed_at', recentlyClosed).order('closed_at', { ascending: false }).limit(50),
   ]);
-  const [departments, defaults] = await Promise.all([companyDepartments(db, companyId), loadDefaultImages(db)]);
+  const [{ departments }, defaults] = await Promise.all([companyDepartments(db, companyId), loadDefaultImages(db)]);
   const movements: Row[] = (check(movementResult) || []).slice(0, 500);
   const documentIds = [...new Set(movements.map(row => row.document_id))]; const documents: Row[] = [];
   for (let offset = 0; offset < documentIds.length; offset += 100) documents.push(...check(await db.from('fa_documents').select(DOCUMENT_COLUMNS).eq('company_id', companyId).in('id', documentIds.slice(offset, offset + 100))) || []);
@@ -237,7 +244,7 @@ export async function loadFirstAidState(companyId: string, actor: ToolsActor) {
   return {
     schemaVersion: 4, asOf: bangkokDate(), company, locations: locations.filter(row => row.active).map(mapLocation), archivedLocations: locations.filter(row => !row.active).map(mapLocation), items: activeItems, archivedItems, thresholds: await withOpenedUses(db, companyId, thresholds, items), lots: lots.map(mapLot),
     events: movements.filter(row => byId.has(row.document_id) && !byId.get(row.document_id)!.voided_at).map(row => mapEvent(row, byId.get(row.document_id)!)),
-    inspections: (check(inspectionResult) || []).map(mapInspection), visits: (visits || []).map(mapVisit), employees, departments, defaultImages,
+    inspections: (check(inspectionResult) || []).map(mapInspection), visits: (visits || []).map(mapVisit), ...staff, departments, defaultImages,
     issueReports: [...(check(openReports) || []), ...(check(closedReports) || [])].map(mapIssueReport),
     session: { id: `${actor.accountTable}:${actor.id}`, name: actor.displayName, identityMethod: 'authenticated_session' },
     permissions: { canManage: true, canClinical: actor.isAdmin, public: false }, usageSummary: check(usageResult), historyLimit: 500, historyHasMore: (movementResult.data?.length || 0) > 500,
@@ -248,15 +255,13 @@ async function resolvePerson(db: DB, companyId: string, id: string | undefined, 
   if (!id || id === 'manual') return manualPerson(supplied);
   const match = /^(company|ppe):(.+)$/.exec(id);
   if (!match) throw new FirstAidInputError('รหัสพนักงานไม่ถูกต้อง');
-  const employeeId = uuid(match[2], 'รหัสพนักงาน');
-  if (match[1] === 'company') {
-    const row = check(await db.from('company_employees').select('id,emp_code,first_name,last_name,department').eq('company_id', companyId).eq('id', employeeId).eq('is_active', true).maybeSingle());
-    if (!row) throw new FirstAidInputError('ไม่พบพนักงานในบริษัทนี้');
-    return { id, code: row.emp_code || '', name: `${row.first_name || ''} ${row.last_name || ''}`.trim(), department: row.department || 'ไม่ได้ระบุแผนก', identityMethod: 'self_declared' };
-  }
-  const row = check(await db.from('ppe_employees').select('id,employee_code,name,department').eq('company_id', companyId).eq('id', employeeId).eq('is_active', true).maybeSingle());
+  const employeeId = uuid(match[2], 'รหัสพนักงาน'); const inRegister = match[1] === 'company';
+  const row = check(await db.from(inRegister ? 'company_employees' : 'ppe_employees').select(inRegister ? REGISTER_COLUMNS : PPE_COLUMNS).eq('company_id', companyId).eq('id', employeeId).eq('is_active', true).maybeSingle()) as Row | null;
   if (!row) throw new FirstAidInputError('ไม่พบพนักงานในบริษัทนี้');
-  return { id, code: row.employee_code || '', name: row.name, department: row.department || 'ไม่ได้ระบุแผนก', identityMethod: 'self_declared' };
+  const employee = inRegister ? fromRegister(row) : fromPpe(row);
+  // The register does not have everybody's department: then the one chosen on screen is kept.
+  const chosen = supplied && typeof supplied === 'object' ? text((supplied as Record<string, unknown>).department, 'หน่วยงาน / บริษัท', 120, false) : '';
+  return { ...employee, department: employee.department || chosen || 'ไม่ได้ระบุแผนก', identityMethod: 'self_declared' };
 }
 
 /**
@@ -270,18 +275,16 @@ function optionalPerson(supplied: unknown): PersonSnapshot {
   if (!name) return { id: null, name: FA_ANON_NAME, department, identityMethod: 'self_declared' };
   return { id: null, name, department, code: text(person.code, 'รหัสพนักงาน', 40, false), identityMethod: 'self_declared' };
 }
-const foldPerson = (value: string) => value.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 /**
- * A typed employee code, or a full name typed exactly as in the register, is replaced by the register's name, code and
- * department, so one person is not recorded under several spellings. Only an unambiguous match counts.
- * Nothing about the match goes back to the QR page (see postPublicFirstAidTransaction): it must not work as a name lookup.
+ * A typed employee code or full name that is in the register is replaced by the register's name, code and department, so
+ * one person is not recorded under several spellings (what counts as the same name: register.ts). A name one letter off
+ * is only offered on screen, never changed here. The recorded person never goes back to the QR page (see
+ * postPublicFirstAidTransaction).
  */
 async function matchEmployee(db: DB, companyId: string, person: PersonSnapshot): Promise<PersonSnapshot> {
   if (!person.name || person.name === FA_ANON_NAME) return person;
-  const key = foldPerson(person.name); if (key.length < 2) return person;
-  const hits = (await companyEmployees(db, companyId)).filter(e => (e.code && foldPerson(e.code) === key) || foldPerson(e.name) === key);
-  if (hits.length !== 1) return person;
-  return { ...person, name: hits[0].name, code: hits[0].code, department: hits[0].department.trim() || person.department };
+  const hit = findEmployee(registerOf((await companyStaff(db, companyId)).employees), person.name);
+  return hit ? { ...person, name: hit.name, code: hit.code, department: hit.department || person.department } : person;
 }
 async function transactionPayload(db: DB, companyId: string, input: TransactionInput, publicRequest = false) {
   let requester: PersonSnapshot | undefined; let recipientPerson: PersonSnapshot | undefined;
@@ -393,14 +396,14 @@ async function publicLocation(db: DB, token: string): Promise<Row> {
 
 export async function loadPublicFirstAidState(token: string) {
   const db = getSupabaseServer(); const location = await publicLocation(db, token); const companyId: string = location.company_id;
-  const [company, lots, thresholds, departments] = await Promise.all([
+  const [company, lots, thresholds, registered] = await Promise.all([
     companyInfo(db, companyId), allRows(db, 'fa_lots', 'id,item_id,location_id,code,expiry,quantity', companyId, { location_id: location.id }),
     allRows(db, 'fa_location_items', THRESHOLD_COLUMNS, companyId, { location_id: location.id }), companyDepartments(db, companyId),
   ]);
   const ids = [...new Set([...lots.map(row => row.item_id), ...thresholds.map(row => row.item_id)])];
   const items: Row[] = [];
   for (let offset = 0; offset < ids.length; offset += 100) items.push(...check(await db.from('fa_items').select(ITEM_COLUMNS).eq('company_id', companyId).eq('active', true).in('id', ids.slice(offset, offset + 100))) || []);
-  return { schemaVersion: 4, asOf: bangkokDate(), company: { name: company.name, short: company.short, infirmary: false }, locations: [mapLocation({ ...location, public_token_hash: null })], items: await mapItems(db, items, await loadDefaultImages(db)), lots: lots.map(mapLot), thresholds: await withOpenedUses(db, companyId, thresholds, items), departments, events: [], inspections: [], visits: [], employees: [], permissions: { canManage: false, canClinical: false, public: true } };
+  return { schemaVersion: 4, asOf: bangkokDate(), company: { name: company.name, short: company.short, infirmary: false }, locations: [mapLocation({ ...location, public_token_hash: null })], items: await mapItems(db, items, await loadDefaultImages(db)), lots: lots.map(mapLot), thresholds: await withOpenedUses(db, companyId, thresholds, items), departments: registered.departments, register: registered.people > 0, events: [], inspections: [], visits: [], employees: [], permissions: { canManage: false, canClinical: false, public: true } };
 }
 
 const ISSUE_KIND_IDS = ['out', 'expired', 'damaged', 'other'];
@@ -423,11 +426,27 @@ async function recordPublicIssueReport(db: DB, location: Row, body: Record<strin
   return { ok: true };
 }
 
+/** Names are offered this many times to one phone (or one site's network) at one cabinet. Kept in memory, so it slows a script down rather than stops it; the page itself works on without it. */
+const NAME_QUESTIONS = { most: 60, minutes: 10 };
+const asked = new Map<string, number[]>();
+async function namesWhileTyping(request: NextRequest, db: DB, location: Row, body: Record<string, unknown>): Promise<{ names: NameHit[] }> {
+  allowedKeys(body, ['type', 'name']);
+  const typed = text(body.name, 'ชื่อ', 120, false);
+  const now = Date.now(); const recent = (times: number[] = []) => times.filter(t => t > now - NAME_QUESTIONS.minutes * 60000);
+  if (asked.size > 500) for (const [key, times] of asked) if (!recent(times).length) asked.delete(key);
+  const key = `${location.id}|${(request.headers.get('x-forwarded-for') || '').split(',')[0].trim()}`; const times = recent(asked.get(key));
+  if (times.length >= NAME_QUESTIONS.most) throw new FirstAidInputError('ค้นหาชื่อบ่อยเกินไป พิมพ์ชื่อเองได้เลย', 429);
+  asked.set(key, [...times, now]);
+  return { names: namesForQr(registerOf((await companyStaff(db, location.company_id)).employees), typed) };
+}
+
 export async function postPublicFirstAidTransaction(request: NextRequest, token: string) {
   assertSameOrigin(request);
   const db = getSupabaseServer(); const location = await publicLocation(db, token);
   const raw = await readJsonBody(request);
-  if (raw && typeof raw === 'object' && !Array.isArray(raw) && (raw as Record<string, unknown>).type === 'issue-report') return recordPublicIssueReport(db, location, raw as Record<string, unknown>);
+  const asks = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  if (asks.type === 'issue-report') return recordPublicIssueReport(db, location, asks);
+  if (asks.type === 'who') return namesWhileTyping(request, db, location, asks);
   const input = parseTransaction(raw);
   if (input.kind !== 'issue' || input.locationId !== location.id) throw new FirstAidInputError('ลิงก์นี้ใช้บันทึกการหยิบใช้ได้เฉพาะจุดที่ระบุ', 403);
   input.lines = await splitLinesByLot(db, location.company_id, location.id, input.lines);
@@ -435,7 +454,7 @@ export async function postPublicFirstAidTransaction(request: NextRequest, token:
   if (location.require_requester && (!payload.requester || payload.requester.name === FA_ANON_NAME)) throw new FirstAidInputError('จุดนี้ต้องระบุชื่อผู้เบิกยา');
   const data = check(await db.rpc('fa_post_transaction', { p_company_id: location.company_id, p_actor_key: 'self_declared', p_actor_name: payload.requester?.name || '', p_idempotency_key: input.idempotencyKey, p_payload: payload, p_public_token_hash: tokenHash(token) }));
   // The page needs only the confirmation. The recorded person is left out: a typed employee code is matched to the
-  // register on the server, and echoing the result would turn this open page into a code-to-name lookup.
+  // register on the server, and this open page must not tell whose code it is.
   const receipt = transactionReceipt(data);
   queueDispenseNotice(db, location.company_id, receipt.documentId);
   return { documentId: receipt.documentId, lines: receipt.events.length };
@@ -889,7 +908,7 @@ async function rowsOfCompanies(db: DB, table: string, columns: string, companyId
 }
 const byCompany = (rows: Row[]) => { const map = new Map<string, Row[]>(); for (const row of rows) { const key = String(row.company_id); const list = map.get(key); if (list) list.push(row); else map.set(key, [row]); } return map; };
 
-type OverviewRows = { locations: Row[]; items: Row[]; thresholds: Row[]; lots: Row[]; inspections: Row[]; documents: Row[]; movements: Row[]; openReports: number };
+type OverviewRows = { locations: Row[]; items: Row[]; thresholds: Row[]; lots: Row[]; inspections: Row[]; documents: Row[]; movements: Row[]; register: Row[]; ppe: Row[]; openReports: number };
 function overviewCompany(id: string, name: string, short: string, data: OverviewRows, months: string[], today: string): FaOverviewCompany {
   const thisMonth = months[months.length - 1];
   const byId = new Map(data.documents.map(row => [row.id, row]));
@@ -904,7 +923,8 @@ function overviewCompany(id: string, name: string, short: string, data: Overview
   const pendingItems = new Set(active.filter(i => i.trackExpiry).map(i => i.id));
   // Counted by the same rules as the company's own report (visits.ts), so both pages show the same numbers.
   const events = data.movements.filter(row => byId.has(row.document_id)).map(row => mapEvent(row, byId.get(row.document_id)!));
-  const { visits } = visitsOf(events as unknown as FaEvent[], allItems);
+  const staff = staffOf(data.register, data.ppe);
+  const { visits } = visitsOf(events as unknown as FaEvent[], allItems, registerOf([...staff.employees, ...staff.formerEmployees]));
   const monthRows = months.map(month => {
     const mine = visits.filter(v => v.date.startsWith(month)); const n = countVisits(mine);
     // The same days of the month as today's, for comparing an unfinished month with the one before it.
@@ -944,7 +964,7 @@ export async function loadFirstAidOverview(request: NextRequest): Promise<FaOver
   if (companyIds.length === 0) return { asOf: today, months, companies: [] };
   // A dispense dated in the window was recorded in the window too (nothing is dated ahead), so its lines are found by when they were written.
   const writtenSince = `${shiftMonth(months[0], -1)}-28T00:00:00Z`;
-  const [names, items, thresholds, lots, inspections, documents, movements, reports] = await Promise.all([
+  const [names, items, thresholds, lots, inspections, documents, movements, reports, register, ppe] = await Promise.all([
     db.from('company_settings').select('company_id,company_name,full_name').in('company_id', companyIds).then(check),
     rowsOfCompanies(db, 'fa_items', ITEM_COLUMNS, companyIds),
     rowsOfCompanies(db, 'fa_location_items', `company_id,${THRESHOLD_COLUMNS}`, companyIds),
@@ -953,14 +973,16 @@ export async function loadFirstAidOverview(request: NextRequest): Promise<FaOver
     rowsOfCompanies(db, 'fa_documents', DOCUMENT_COLUMNS, companyIds, q => q.eq('kind', 'issue').is('voided_at', null).gte('date', from).lte('date', today)),
     rowsOfCompanies(db, 'fa_movements', 'id,company_id,document_id,item_id,location_id,quantity,usage,created_at', companyIds, q => q.gte('created_at', writtenSince)),
     rowsOfCompanies(db, 'fa_issue_reports', 'id,company_id', companyIds, q => q.eq('status', 'open')),
+    rowsOfCompanies(db, 'company_employees', `company_id,${REGISTER_COLUMNS}`, companyIds),
+    rowsOfCompanies(db, 'ppe_employees', `company_id,${PPE_COLUMNS}`, companyIds),
   ]);
   const nameOf = new Map(((names || []) as Row[]).map(row => [String(row.company_id), row]));
-  const group = { locations: byCompany(locationRows), items: byCompany(items), thresholds: byCompany(thresholds), lots: byCompany(lots), inspections: byCompany(inspections), documents: byCompany(documents), movements: byCompany(movements), reports: byCompany(reports) };
+  const group = { locations: byCompany(locationRows), items: byCompany(items), thresholds: byCompany(thresholds), lots: byCompany(lots), inspections: byCompany(inspections), documents: byCompany(documents), movements: byCompany(movements), reports: byCompany(reports), register: byCompany(register), ppe: byCompany(ppe) };
   const companies = companyIds.map(id => {
     const n = nameOf.get(id);
     return overviewCompany(id, n?.full_name || n?.company_name || id.toUpperCase(), n?.company_name || id.toUpperCase(), {
       locations: group.locations.get(id) || [], items: group.items.get(id) || [], thresholds: group.thresholds.get(id) || [], lots: group.lots.get(id) || [], inspections: group.inspections.get(id) || [],
-      documents: group.documents.get(id) || [], movements: group.movements.get(id) || [], openReports: (group.reports.get(id) || []).length,
+      documents: group.documents.get(id) || [], movements: group.movements.get(id) || [], register: group.register.get(id) || [], ppe: group.ppe.get(id) || [], openReports: (group.reports.get(id) || []).length,
     }, months, today);
   });
   return { asOf: today, months, companies };

@@ -4,6 +4,7 @@
  * Pure functions. How the lines of a ticket add up to one visit is decided in visits.ts.
  */
 import { cleanGeneric } from './browse';
+import { foldThai } from './names';
 import type { FaItem } from './types';
 
 /** Reason chips on the dispense ticket and the QR page (stored as the first part of the note). */
@@ -31,9 +32,6 @@ export const HEALTH_GROUPS: { id: HealthGroupId; label: string; short: string; i
 ];
 export const healthLabel = (id: HealthGroupId) => HEALTH_GROUPS.find(g => g.id === id)?.label || id;
 export const healthShort = (id: HealthGroupId) => HEALTH_GROUPS.find(g => g.id === id)?.short || id;
-
-/** Some registers type "แ" as two "เ"; fold them so "ยาเเก้เเพ้" reads as "ยาแก้แพ้". */
-export const foldThai = (s: string) => s.replace(/เเ/g, 'แ');
 
 /**
  * Medicine → group, first match wins. Order matters: specific body sites before broad words

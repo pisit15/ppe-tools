@@ -203,7 +203,7 @@ test('public state exposes only the token point stock and no employee directory,
   assert.equal(db.calls.some(row => ['fa_documents', 'fa_movements', 'fa_visits'].includes(row.table)), false);
   // Employee registers may be read for department names only (chips on the QR page), never names or codes.
   assert.equal(db.calls.filter(row => ['company_employees', 'ppe_employees'].includes(row.table)).every(row => row.columns === 'department'), true);
-  assert.deepEqual(state.departments, ['Office']);
+  assert.deepEqual([state.departments, state.register], [['Office'], true]);
   assert.equal(JSON.stringify(state).includes('Test Employee'), false);
   assert.equal(JSON.stringify(state).includes('public_token_hash'), false);
   assert.equal(state.permissions.canManage, false);
@@ -226,7 +226,13 @@ test('staff employee identities are resolved in company scope and cannot be spoo
   assert.equal(call.args.p_payload.requester.name, 'Test Employee');
   assert.equal(call.args.p_payload.requester.identityMethod, 'self_declared');
   assert.equal(call.args.p_actor_key, `tools_users:${ids.user}`);
+  assert.equal(call.args.p_payload.requester.department, 'Office');
   await assert.rejects(server.postFirstAidTransaction(request('transactions', tx({ requesterId: `company:${ids.otherEmployee}` }))), /ไม่พบพนักงาน/);
+  // the register does not have this person's department: the one chosen on screen is kept
+  db.tables.company_employees[0].department = null;
+  await server.postFirstAidTransaction(request('transactions', tx({ requesterId: `company:${ids.employee}`, requesterPerson: { department: 'ผลิต' } })));
+  await server.postFirstAidTransaction(request('transactions', tx({ requesterId: `company:${ids.employee}`, requesterPerson: undefined })));
+  assert.deepEqual(db.rpcCalls.filter(row => row.name === 'fa_post_transaction').slice(-2).map(row => [row.args.p_payload.requester.name, row.args.p_payload.requester.department]), [['Test Employee', 'ผลิต'], ['Test Employee', 'ไม่ได้ระบุแผนก']]);
 });
 
 test('public submission forces self-declared mode and returns only a bare receipt, never the recorded person', async () => {
@@ -258,6 +264,16 @@ test('person collecting: department kept without a name, a typed employee code i
   assert.deepEqual([lastPayload().requester.name, lastPayload().requester.code, lastPayload().requester.department], ['Test Employee', '001', 'Office']);
   await server.postFirstAidTransaction(request('transactions', tx({ requesterPerson: { name: 'test  employee', department: '' } })));
   assert.equal(lastPayload().requester.name, 'Test Employee');
+  // so does a name with a title or without the space, whatever tabs and titles the register itself carries
+  Object.assign(db.tables.company_employees[0], { emp_code: '\t001\t', first_name: 'Mr. Test', department: 'Office\t\t' });
+  for (const name of ['TestEmployee', 'mr.test employee', '001']) {
+    await server.postFirstAidTransaction(request('transactions', tx({ requesterPerson: { name, department: '' } })));
+    assert.deepEqual([lastPayload().requester.name, lastPayload().requester.code, lastPayload().requester.department], ['Mr. Test Employee', '001', 'Office'], name);
+  }
+  // one letter off is asked about on screen; the ticket keeps what was typed
+  await server.postFirstAidTransaction(request('transactions', tx({ requesterPerson: { name: 'Test Emploxee', department: 'ผลิต' } })));
+  assert.deepEqual([lastPayload().requester.name, lastPayload().requester.code || ''], ['Test Emploxee', '']);
+  Object.assign(db.tables.company_employees[0], { emp_code: '001', first_name: 'Test', department: 'Office' });
   // no match, or more than one person with that name → kept exactly as typed
   await server.postFirstAidTransaction(request('transactions', tx({ requesterPerson: { name: 'Visitor', department: 'ผู้รับเหมา' } })));
   assert.deepEqual([lastPayload().requester.name, lastPayload().requester.department], ['Visitor', 'ผู้รับเหมา']);
@@ -692,17 +708,23 @@ test('admin overview and the company report count the same records to the same n
   ticket('สมหญิง ใจดี', 'ผลิต', [{ usage: 'open' }]); // a new bottle, for a headache → a visit
   ticket('สมหญิง ใจดี', 'ผลิต', [{ usage: 'open' }], { note: '' }); // a new bottle and nothing else → stock work
   ticket('', '', [{}], { note: '' });
+  db.tables.company_employees.push({ id: randomUUID(), company_id: 'amt', emp_code: '009', first_name: 'นาย  มานะ', last_name: 'ขยันยิ่ง', department: 'ผลิต', is_active: false });
+  ticket('มานะ ขยันยิ่ง', 'ผลิต', [{}]); ticket('มานะ ขยันยื่ง', 'ผลิต', [{}]); // the second is one letter off
+  ticket('001', '', [{}]); ticket('Test Employee', 'Office', [{}]); // typed as a code before the code was in the register
   ticket('ยกเลิก แล้ว', 'ผลิต', [{}], { voided_at: new Date().toISOString() });
   const amt = (await server.loadFirstAidOverview(request('overview', null, { admin: true }))).companies.find(c => c.id === 'amt');
   const state = await server.loadFirstAidState('amt', actor());
   const history = await server.loadFirstAidHistory(request(`history?company_id=amt&from=${month}-01&to=${today}&voided=1`));
   assert.equal(history.first, today); // where the company's records start
-  const report = visits.countVisits(visits.visitsOf(history.events, [...state.items, ...state.archivedItems]).visits);
+  const { registerOf } = load('src/lib/first-aid/register.ts');
+  const report = visits.countVisits(visits.visitsOf(history.events, [...state.items, ...state.archivedItems], registerOf([...state.employees, ...state.formerEmployees])).visits);
   const now = amt.months[11];
-  assert.deepEqual([report.visits, report.people, report.unnamed, report.selfService], [4, 2, 1, 1]);
-  assert.deepEqual([now.tickets, now.people, now.tickets - now.identified, now.selfService], [4, 2, 1, 1]);
-  assert.deepEqual(amt.health.map(h => [h.group, h.count, h.byMonth[11]]), [['fever', 4, 4]]);
-  assert.deepEqual(amt.meds.map(m => [m.name, m.count]), [['Paracetamol', 4], ['Gauze', 1]]);
+  // two spellings of a former employee's name and the employee code of another are three tickets of two people
+  assert.deepEqual([report.visits, report.people, report.unnamed, report.selfService], [8, 4, 1, 1]);
+  assert.deepEqual([now.tickets, now.people, now.tickets - now.identified, now.selfService], [8, 4, 1, 1]);
+  assert.deepEqual([state.employees.map(e => e.name), state.formerEmployees.map(e => e.name)], [['Test Employee'], ['นาย มานะ ขยันยิ่ง']]);
+  assert.deepEqual(amt.health.map(h => [h.group, h.count, h.byMonth[11]]), [['fever', 8, 8]]);
+  assert.deepEqual(amt.meds.map(m => [m.name, m.count]), [['Paracetamol', 8], ['Gauze', 1]]);
   assert.equal(amt.lastIssue, today);
 });
 
@@ -792,9 +814,71 @@ test('report counting rules: one ticket is one visit, one name is one person, wh
   assert.equal(keys[0], keys[1]);
 
   // names one letter apart are pointed out, not merged; short names are left alone
-  assert.deepEqual([rules.oneLetterApart('สมชายใจดี', 'สมชาญใจดี'), rules.oneLetterApart('สมชายใจดี', 'สมชายใจด'), rules.oneLetterApart('สมชายใจดี', 'สมหญิงใจดี'), rules.oneLetterApart('เอก', 'เอ')], [true, true, false, false]);
+  const { oneLetterApart } = load('src/lib/first-aid/names.ts');
+  assert.deepEqual([oneLetterApart('สมชายใจดี', 'สมชาญใจดี'), oneLetterApart('สมชายใจดี', 'สมชายใจด'), oneLetterApart('สมชายใจดี', 'สมหญิงใจดี'), oneLetterApart('เอก', 'เอ')], [true, true, false, false]);
   const pair = rules.visitsOf([ev('p1', '2026-11-03', 'สมชาย ใจดี'), ev('p2', '2026-11-04', 'สมชาญ ใจดี'), ev('p3', '2026-11-05', 'มานะ ขยัน')], items).visits;
   assert.deepEqual([rules.countVisits(pair).people, rules.similarPeople(pair)], [3, [['สมชายใจดี', 'สมชาญใจดี']]]);
+  // with the employee register the typing mistake is counted as the person it belongs to, and the ticket still says what was typed
+  const { registerOf } = load('src/lib/first-aid/register.ts'); const staff = (...names) => registerOf(names.map((name, i) => ({ id: `company:${i}`, code: `10${i}`, name, department: '' })));
+  const known = staff('นาย สมชาย  ใจดี', 'มานะ ขยัน'); const merged = rules.visitsOf([ev('p1', '2026-11-03', 'สมชาย ใจดี'), ev('p2', '2026-11-04', 'สมชาญ ใจดี'), ev('p3', '2026-11-05', '101'), ev('p4', '2026-11-06', 'สมหญิง ใจดี')], items, known).visits;
+  assert.deepEqual(merged.map(v => [v.person, v.name, v.typed]), [['สมชายใจดี', 'สมชาย ใจดี', ''], ['สมชายใจดี', 'สมชาย ใจดี', 'สมชาญ ใจดี'], ['มานะขยัน', 'มานะ ขยัน', '101'], ['สมหญิงใจดี', 'สมหญิง ใจดี', '']]);
+  assert.deepEqual([rules.countVisits(merged).people, rules.similarPeople(merged, known), rules.countedAs(merged)], [3, [], [{ typed: 'สมชาญ ใจดี', name: 'สมชาย ใจดี' }, { typed: '101', name: 'มานะ ขยัน' }]]);
+  // two employees who are one letter apart are two people, and a name between them belongs to neither
+  const twins = staff('สมชาย ใจดี', 'สมชาญ ใจดี'); const both = rules.visitsOf([ev('p1', '2026-11-03', 'สมชาย ใจดี'), ev('p2', '2026-11-04', 'สมชาญ ใจดี'), ev('p3', '2026-11-05', 'สมชาน ใจดี')], items, twins).visits;
+  assert.deepEqual([rules.countVisits(both).people, rules.countedAs(both), rules.similarPeople(both, twins).length], [3, [], 2]);
+});
+
+test('employee register: what counts as the same name, who is offered while typing, and what the open QR page may show', () => {
+  const { bareName, foldName } = load('src/lib/first-aid/names.ts'); const reg = load('src/lib/first-aid/register.ts');
+  // keystrokes that look the same on screen are the same name
+  for (const [typed, right] of [['น้\u0E4D\u0E32ฝน', 'น้ำฝน'], ['น\u0E33\u0E49ฝน', 'น้ำฝน'], ['ป\u0E48\u0E34น', 'ปิ่น'], ['เเก้ว', 'แก้ว'], ['สิทธ\u0E4C\u0E34', 'สิทธิ์']]) assert.equal(foldName(typed), right);
+  assert.deepEqual(['นาย  สมชาย\tใจดี', 'นางสาวสมหญิง ใจดี', 'คุณ สมชาย ใจดี', 'คุณวุฒิ ใจดี', 'Mr. Zhang San'].map(bareName), ['สมชาย ใจดี', 'สมหญิง ใจดี', 'สมชาย ใจดี', 'คุณวุฒิ ใจดี', 'Zhang San']);
+
+  const people = [['company:1', '101\t', 'นาย สมชาย  ใจดี', 'ผลิต'], ['company:2', '102', 'นางสาวสมหญิง รักงาน', ''], ['company:3', '103', 'สมชาย กล้าหาญ', 'Store'], ['company:4', '104', 'สม ยอดดี', 'Store'], ['company:5', '', 'Mr. Zhang San', 'R&D'],
+    ['company:6', '106', 'วันดี มีสุข', 'ผลิต'], ['company:7', '107', 'วันดี มีสุข', 'บัญชี'], ['company:8', '108', 'กานดา ศรีสุข', 'บัญชี'], ['ppe:8', 'P8', 'กานดา ศรีสุข', 'Accounting']].map(([id, code, name, department]) => ({ id, code, name, department }));
+  const register = reg.registerOf(people); const find = typed => reg.findEmployee(register, typed)?.id || '';
+  assert.deepEqual(['101', ' 101 ', 'สมชายใจดี', 'นายสมชาย ใจดี', 'zhang san', 'สมชาย', 'สมชาญ ใจดี', '10', ''].map(find), ['company:1', 'company:1', 'company:1', 'company:1', 'company:5', '', '', '', '']);
+  // two people with one name are never chosen between; the register proper wins over the PPE list
+  assert.deepEqual([find('วันดี มีสุข'), find('107'), find('กานดา ศรีสุข'), find('p8')], ['', 'company:7', 'company:8', 'ppe:8']);
+
+  // staff: first name, surname, any part or the code; one letter off only when nobody fits
+  const offer = (typed, limit) => reg.suggestEmployees(register, typed, limit).map(s => `${s.near ? '~' : ''}${s.employee.id.slice(-1)}`).join('');
+  assert.deepEqual([offer('ส'), offer('สม'), offer('สมชาย'), offer('ใจดี'), offer('นายสมชาย ใ'), offer('102'), offer('san'), offer('10', 3)], ['', '4312', '31', '1', '1', '2', '5', offer('10').slice(0, 3)]);
+  assert.deepEqual([offer('สมชาญ ใจ'), offer('รักงาณ'), offer('สมหยิง'), offer('ไม่มีคนนี้')], ['~1', '~2', '~2', '']);
+
+  // QR: nothing until the first name is complete, then full names only, five at most, never a code or a department
+  const qr = typed => reg.namesForQr(register, typed);
+  for (const nothing of ['', 'ส', 'สมชา', 'สมหญ', 'ใจดี', 'กล้าหาญ', '10', 'สมชาญ', 'สมชาย มีสุข']) assert.deepEqual(qr(nothing), [], nothing);
+  assert.deepEqual(qr('นายสมชาย'), [{ name: 'สมชาย กล้าหาญ', department: true, match: 'part' }, { name: 'สมชาย ใจดี', department: true, match: 'part' }]);
+  assert.deepEqual([qr('สมหญิง'), qr('สมหญิง รักงาน'), qr('สมหญิง รักงาณ')], ['part', 'exact', 'near'].map(match => [{ name: 'สมหญิง รักงาน', department: false, match }]));
+  assert.deepEqual([qr('101'), qr('102')], [[{ name: '', department: true, match: 'code' }], [{ name: '', department: false, match: 'code' }]]);
+  assert.deepEqual([qr('วันดี มีสุข'), qr('กานดา ศรีสุข')], [[{ name: 'วันดี มีสุข', department: false, match: 'exact' }], [{ name: 'กานดา ศรีสุข', department: true, match: 'exact' }]]);
+  // "-" and a name in the code column are not codes: whoever types "-" to stay unnamed is not taken for that employee
+  const odd = reg.registerOf([{ id: 'company:1', code: '-', name: 'สมชาย ใจดี', department: 'ผลิต' }, { id: 'company:2', code: 'นางสาวสมหญิง', name: 'สมหญิง รักงาน', department: '' }]);
+  assert.deepEqual([reg.findEmployee(odd, '-'), reg.findEmployee(odd, 'นางสาวสมหญิง'), reg.registeredPerson(odd, '-'), reg.namesForQr(odd, '-'), reg.suggestEmployees(odd, '--'), reg.suggestEmployees(odd, 'มานะ')], [null, null, null, [], [], []]);
+  const many = reg.registerOf(Array.from({ length: 9 }, (_, i) => ({ id: `company:${i}`, code: '', name: `สมชาย นามสกุล${i}`, department: '' })));
+  assert.equal(reg.namesForQr(many, 'สมชาย').length, 5);
+});
+
+test('QR page: a name is offered only by the rule, without code or department, for this cabinet only and not without end', async () => {
+  const ask = (name, opts = {}) => server.postPublicFirstAidTransaction(new NextRequest(`https://tools.eashe.org/api/first-aid/public/${token}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: opts.origin || 'https://tools.eashe.org', 'x-forwarded-for': opts.ip || '203.0.113.1' }, body: JSON.stringify({ type: 'who', name, ...opts.body }) }), opts.token || token);
+  db.tables.company_employees.push({ id: randomUUID(), company_id: 'amt', emp_code: '777', first_name: 'Test', last_name: 'Leaver', department: 'Store', is_active: false });
+  assert.deepEqual(await ask('Test'), { names: [{ name: 'Test Employee', department: true, match: 'part' }] }); // not the one who has left
+  assert.deepEqual([await ask('Tes'), await ask('Employee'), await ask('')], Array(3).fill({ names: [] }));
+  assert.doesNotMatch(JSON.stringify([await ask('Test Employee'), await ask('001'), await ask('Test Emploxee')]), /001|Office/);
+  // another company's people are out of reach, by name and by code
+  const other = Object.assign(db.tables.company_employees.find(row => row.company_id === 'aab'), { emp_code: '900100' });
+  assert.deepEqual([await ask(other.emp_code), await ask(`${other.first_name} ${other.last_name}`)], Array(2).fill({ names: [] }));
+  // only a live self-service link, from this site, with nothing else in the question
+  await assert.rejects(ask('Test', { token: 'b'.repeat(64) }), error => error.status === 404);
+  await assert.rejects(ask('Test', { origin: 'https://evil.example' }), error => error.status === 403);
+  await assert.rejects(ask('Test', { body: { company_id: 'aab' } }), error => error.status === 400);
+  db.tables.fa_locations[0].issue_mode = 'controlled'; await assert.rejects(ask('Test'), error => error.status === 403); db.tables.fa_locations[0].issue_mode = 'self_service';
+  // sixty questions in ten minutes from one phone, then it stops answering; the next phone is not affected
+  for (let i = 0; i < 60; i += 1) await ask('Test', { ip: '203.0.113.9' });
+  await assert.rejects(ask('Test', { ip: '203.0.113.9' }), error => error.status === 429);
+  assert.equal((await ask('Test', { ip: '203.0.113.10' })).names.length, 1);
+  assert.equal(db.rpcCalls.length, 0); // nothing is recorded by asking
 });
 
 test('illness Excel: the pivots count visits, the same number as the page, and carry no names', async () => {
@@ -850,6 +934,10 @@ test('health watch: 4 visits in 30 days or 8 in 90, a day counts once, supplies 
   // two spellings one letter apart are shown side by side, still counted as two
   const typo = [ev('2026-12-08', 'x', { requester: { name: 'สมชาย ใจดี', department: 'ผลิต' } }), ev('2026-12-09', 'x', { requester: { name: 'สมชาญ ใจดี', department: 'ผลิต' } })];
   assert.deepEqual(watch.healthWatch(visitsOf(typo, [item]).visits, today).similar.map(pair => pair.map(p => [p.name, p.visits.length])), [[['สมชาย ใจดี', 1], ['สมชาญ ใจดี', 1]]]);
+  // unless the register knows which spelling is right: then it is one person, and the page says which name was counted as whom
+  const register = load('src/lib/first-aid/register.ts').registerOf([{ id: 'company:1', code: '', name: 'นายสมชาย ใจดี', department: 'ผลิต' }]);
+  const told = watch.healthWatch(visitsOf(typo, [item], register).visits, today, register);
+  assert.deepEqual([told.similar, told.merged], [[], [{ typed: 'สมชาญ ใจดี', name: 'สมชาย ใจดี' }]]);
 });
 
 test('current QR: shown again without changing it, older links adopted only when they match, token never in any state', async () => {

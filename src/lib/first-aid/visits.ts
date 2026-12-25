@@ -5,14 +5,14 @@
  *
  * - One visit = one dispense ticket that was not cancelled, however many medicines are on it.
  * - A ticket that only opens a new bottle and names no symptom is stock work, not somebody coming for medicine.
- * - One person = one name. Spacing, a title in front (นาย / คุณ / Mr.) or another department do not make a second person.
+ * - One person = one name. Spacing, a title in front (นาย / คุณ / Mr.) or another department do not make a second person,
+ *   and neither does one wrong letter in the name of somebody in the employee register (register.ts).
  */
-import { classifyDispense, foldThai, type HealthGroupId, type HealthSource } from './health';
+import { classifyDispense, type HealthGroupId, type HealthSource } from './health';
+import { foldName, foldThai, oneLetterApart } from './names';
+import { registeredPerson, type Register } from './register';
 import { FA_ANON_DEPARTMENT, FA_ANON_NAME, type FaEvent, type FaItem, type MovementUsage, type PersonSnapshot } from './types';
 
-const TITLE = /^(?:นางสาว|นาย|นาง|น\.\s?ส\.|คุณ|(?:mrs|mr|ms|miss)[.\s])\s*(?=[ก-ฮเ-ไa-z0-9])/i;
-/** A name reduced to what tells one person from another: no title, no spaces, one letter case. */
-export const foldName = (name: string) => foldThai(name.normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g, '')).trim().replace(TITLE, '').replace(/\s+/g, '').toLocaleLowerCase();
 /** The same key for the same person; '' when nobody is named. A name typed at the cabinet and the register's name give one key. */
 export function personKey(p: Pick<PersonSnapshot, 'name' | 'code'> | null | undefined): string {
   if (!p) return '';
@@ -39,7 +39,7 @@ export type Visit = {
   date: string; /** false = imported with only a month. */ dayKnown: boolean;
   /** Bangkok "HH:MM", only when the ticket was written on the day it is dated; a ticket keyed in later says nothing about the hour. */ time: string;
   locationId: string; channel: 'staff' | 'self_service' | 'legacy';
-  /** personKey; '' = nobody named. */ person: string; name: string; department: string;
+  /** personKey; '' = nobody named. */ person: string; /** As the register spells it, else as recorded. */ name: string; /** What the ticket says, when that is not the name it is counted under (one letter off, or a code). */ typed: string; department: string;
   /** What the visit counts as, and how that is known ('medicine' = inferred from what was taken). */ group: HealthGroupId; source: HealthSource; pile: VisitPile;
   lines: VisitLine[]; /** The ticket as recorded. */ events: FaEvent[];
 };
@@ -56,8 +56,10 @@ function clockTime(e: FaEvent) {
 }
 
 /** Dispense events → visits (oldest first) and the bottle openings that are not visits. Cancelled tickets are left out of both. */
-export function visitsOf(events: FaEvent[], items: FaItem[]): { visits: Visit[]; openings: FaEvent[] } {
+export function visitsOf(events: FaEvent[], items: FaItem[], register: Register | null = null): { visits: Visit[]; openings: FaEvent[] } {
   const itemById = new Map(items.map(i => [i.id, i]));
+  const looked = new Map<string, ReturnType<typeof registeredPerson>>();
+  const inRegister = (key: string) => { if (register && !looked.has(key)) looked.set(key, registeredPerson(register, key)); return looked.get(key) || null; };
   const tickets = new Map<string, FaEvent[]>();
   for (const e of events) {
     if (e.kind !== 'issue' || e.voided) continue;
@@ -78,11 +80,13 @@ export function visitsOf(events: FaEvent[], items: FaItem[]): { visits: Visit[];
       const same = lines.find(x => x.key === l.key && x.usage === l.usage);
       if (same) same.quantity += l.quantity; else lines.push({ ...l, opened: l.opened || all.some(o => o.itemId === l.itemId && o.opened) });
     }
-    const main = mostSpecific(stated.length ? stated : all); const first = ticket[0]; const who = first.recipientPerson || first.requester; const person = personKey(who);
+    const main = mostSpecific(stated.length ? stated : all); const first = ticket[0]; const who = first.recipientPerson || first.requester;
+    const recorded = personKey(who); const hit = inRegister(recorded); const person = hit?.key || recorded;
+    const written = !recorded ? '' : recorded.startsWith('#') ? (who?.code || '').trim() : (who?.name || '').replace(/\s+/g, ' ').trim();
     visits.push({
       id, date: first.date, dayKnown: first.datePrecision === 'day', time: clockTime(first), locationId: first.locationId,
       channel: first.recordingMode === 'legacy' ? 'legacy' : first.recordingMode === 'self_service' ? 'self_service' : 'staff',
-      person, name: !person ? '' : person.startsWith('#') ? (who?.code || '').trim() : (who?.name || '').replace(/\s+/g, ' ').trim(), department: departmentOf(who),
+      person, name: hit?.name || written, typed: person === recorded ? '' : written, department: departmentOf(who),
       group: main.group, source: main.source, pile: pileOf(main.group), lines, events: ticket,
     });
   }
@@ -102,19 +106,13 @@ export function countVisits(visits: Visit[]): VisitCount {
 /** The first `day` days of a month, for comparing an unfinished month with the same days of the one before. Visits dated to a whole month are left out. */
 export const upToDay = (visits: Visit[], day: number) => visits.filter(v => v.dayKnown && Number(v.date.slice(8, 10)) <= day);
 
-/** Two names that differ by one letter (typed wrongly, or left out). Short names are skipped: there one letter is another person. */
-export function oneLetterApart(a: string, b: string) {
-  if (a === b || Math.min(a.length, b.length) < 6 || Math.abs(a.length - b.length) > 1) return false;
-  const short = Math.min(a.length, b.length); let head = 0; let tail = 0;
-  while (head < short && a[head] === b[head]) head += 1;
-  while (tail < short - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
-  return head + tail >= Math.max(a.length, b.length) - 1;
-}
-/** Pairs of people who may be one person. They are only pointed out: whoever knows them has to say, the counts keep them apart. */
-export function similarPeople(visits: Visit[]): [string, string][] {
+/** Pairs of people who may be one person. They are only pointed out: whoever knows them has to say, the counts keep them apart. Two people who are both in the register are two people. */
+export function similarPeople(visits: Visit[], register: Register | null = null): [string, string][] {
   const keys = [...new Set(visits.map(v => v.person).filter(k => k && !k.startsWith('#')))];
-  return keys.flatMap((a, i) => keys.slice(i + 1).filter(b => oneLetterApart(a, b)).map(b => [a, b] as [string, string]));
+  return keys.flatMap((a, i) => keys.slice(i + 1).filter(b => oneLetterApart(a, b) && !(register?.byKey.has(a) && register.byKey.has(b))).map(b => [a, b] as [string, string]));
 }
+/** Names typed one letter off (or as a code), with the person in the register they are counted as. */
+export const countedAs = (visits: Visit[]) => [...new Map(visits.filter(v => v.typed).map(v => [v.typed, { typed: v.typed, name: v.name }])).values()];
 
 export type VisitRow = {
   documentId: string; date: string; month: string; datePrecision: 'day' | 'month'; location: string; department: string;

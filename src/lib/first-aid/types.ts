@@ -63,14 +63,14 @@ export type FaUsageSummary = { monthUsesByLocation: { locationId: string; count:
 export type FaState = {
   schemaVersion: number; asOf: string; company: { id: string; name: string; short: string; infirmary: boolean };
   locations: FaLocation[]; archivedLocations: FaLocation[]; items: FaItem[]; archivedItems: FaItem[]; thresholds: FaThreshold[]; lots: FaLot[];
-  events: FaEvent[]; inspections: FaInspection[]; visits: FaVisit[]; employees: FirstAidEmployee[]; departments: string[];
+  events: FaEvent[]; inspections: FaInspection[]; visits: FaVisit[]; employees: FirstAidEmployee[]; /** People who have left: only for counting old tickets (register.ts). */ formerEmployees: FirstAidEmployee[]; departments: string[];
   /** Open reports, plus those closed in the last 30 days. */ issueReports: FaIssueReport[];
   /** Admin sessions only: the shared default pictures, for the library on the pictures page. */ defaultImages: FaDefaultImage[];
   session: { id: string; name: string; identityMethod: string }; permissions: FirstAidPermissions; usageSummary: FaUsageSummary; historyLimit: number; historyHasMore: boolean;
 };
 export type FaPublicState = {
   schemaVersion: number; asOf: string; company: { name: string; short: string; infirmary: boolean };
-  locations: FaLocation[]; items: FaItem[]; lots: FaLot[]; thresholds: FaThreshold[]; departments: string[]; permissions: FirstAidPermissions;
+  locations: FaLocation[]; items: FaItem[]; lots: FaLot[]; thresholds: FaThreshold[]; departments: string[]; /** The company has people in its employee register, so typing a name can find them. */ register: boolean; permissions: FirstAidPermissions;
 };
 
 /** One row of a stock take (ตรวจนับ). `counted` null = not counted (no change). */

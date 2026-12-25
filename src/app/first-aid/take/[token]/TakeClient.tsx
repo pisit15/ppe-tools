@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ISSUE_KINDS, type FaItem, type FaPublicState, type IssueKind } from '@/lib/first-aid/types';
 import { FA_GREEN, VIZ, balance, bangkokToday, errMsg, fmtInt, getJson, openedContainers, postJson, thaiDateTime } from '../../_components/fa';
 import { PickBoard, TicketPanel, cartLines, lineQtyLabel, rememberQty, toTransactionLines, type Cart } from '../../_components/PickBoard';
+import type { NameSource } from '../../_components/WhoField';
+import type { NameHit } from '@/lib/first-aid/register';
 
 const WHO_KEY = 'fa.take.who';
 type Step = 'pick' | 'confirm' | 'done' | 'report' | 'reported';
@@ -23,7 +25,10 @@ export default function TakeClient({ token }: { token: string }) {
     getJson<FaPublicState>(`/api/first-aid/public/${token}`).then(setState).catch(e => setError(errMsg(e, 'ไม่พบลิงก์นี้')));
     try { const v = JSON.parse(window.localStorage.getItem(WHO_KEY) || '{}') as { who?: string; dept?: string }; setWho(v.who || ''); setDept(v.dept || ''); } catch { /* ignore */ }
   }, [token]);
-  const location = state?.locations[0];
+  const location = state?.locations[0]; const register = !!state?.register;
+  const names = useMemo<NameSource>(() => (register ? { ask: name => postJson<{ names: NameHit[] }>(`/api/first-aid/public/${token}`, { type: 'who', name }).then(r => r.names) } : { employees: [] }), [register, token]);
+  // The name remembered on this phone and its department belong together: clearing the name for somebody else clears both.
+  const onWho = (name: string) => { setErr(''); setWho(name); if (!name) setDept(''); };
   const items = useMemo(() => state?.items || [], [state]);
   const equipment = useMemo(() => items.filter(i => i.dispenseMode === 'fixed').map(i => i.name), [items]);
   const avail = useCallback((i: FaItem) => (state ? balance(state, i.id, location?.id) : 0), [state, location]);
@@ -114,7 +119,7 @@ export default function TakeClient({ token }: { token: string }) {
     <Shell>
       <header className="shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3"><button type="button" aria-label="ย้อนกลับ" onClick={() => setStep('pick')} className="h-11 w-11 rounded-xl border border-gray-300 text-xl">‹</button><div><div className="font-semibold text-gray-900">ยืนยันการหยิบ</div><div className="text-xs text-gray-500">{location.name}</div></div></header>
       <div key="confirm" className="flex-1 min-h-0 overflow-y-auto p-4">
-        <TicketPanel acked={acked} setAcked={setAcked} items={items} cart={cart} avail={avail} onQty={setQty} who={who} setWho={setWho} dept={dept} setDept={setDept} departments={state.departments || []} reason={reason} setReason={setReason} requireName={location.requireRequester} onSubmit={() => void submit()} busy={busy} err={err} submitLabel="บันทึกการหยิบ" hint={<>ระบบบันทึกชื่อ แผนก อาการ และของที่หยิบ เพื่อดูแลการปฐมพยาบาลและเติมของในตู้ ผู้ดูแลจุดปฐมพยาบาลของบริษัทเป็นผู้เห็นข้อมูลนี้ · ชื่อและแผนกจะจำไว้ในเครื่องนี้สำหรับครั้งต่อไป</>} compact>
+        <TicketPanel acked={acked} setAcked={setAcked} items={items} cart={cart} avail={avail} onQty={setQty} names={names} who={who} onWho={onWho} whoPlaceholder="ชื่อ-นามสกุล หรือรหัสพนักงาน" whoHint={register ? 'พิมพ์ชื่อจริงครบแล้วจะมีชื่อเต็มขึ้นให้แตะ ถ้าไม่ขึ้น พิมพ์นามสกุลต่อได้เลย' : undefined} dept={dept} setDept={setDept} departments={state.departments || []} reason={reason} setReason={setReason} requireName={location.requireRequester} onSubmit={() => void submit()} busy={busy} err={err} submitLabel="บันทึกการหยิบ" hint={<>ระบบบันทึกชื่อ แผนก อาการ และของที่หยิบ เพื่อดูแลการปฐมพยาบาลและเติมของในตู้ ผู้ดูแลจุดปฐมพยาบาลของบริษัทเป็นผู้เห็นข้อมูลนี้ · ชื่อและแผนกจะจำไว้ในเครื่องนี้สำหรับครั้งต่อไป</>} compact>
           <label className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={issue} onChange={e => setIssue(e.target.checked)} />ของในตู้มีปัญหา (หมด / หมดอายุ / ชำรุด) — แจ้ง จป.</label>
           {issue && <input value={issueText} onChange={e => setIssueText(e.target.value)} className="w-full rounded-xl border border-gray-300 px-3 py-3 text-base text-gray-900" placeholder="เช่น ผ้าก๊อซหมด / เบตาดีนหมดอายุ" aria-label="รายละเอียดปัญหา" />}
         </TicketPanel>

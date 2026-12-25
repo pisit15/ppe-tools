@@ -2,11 +2,12 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
-import type { FaItem, FirstAidEmployee, TransactionLine } from '@/lib/first-aid/types';
+import type { FaItem, TransactionLine } from '@/lib/first-aid/types';
 import { isDispensable, openedUseLabel, type OpenedInfo } from '@/lib/first-aid/model';
 import { SYMPTOMS, itemGroup, matchesSymptom } from '@/lib/first-aid/browse';
 import { DISPENSE_REASONS } from '@/lib/first-aid/health';
 import { FA_GREEN, ItemImage, VIZ, fmtInt, itemSub, thaiDate } from './fa';
+import { WhoField, type NameSource } from './WhoField';
 
 /**
  * Cart key = itemId for a normal line (and for "use" of a shared item — the item's mode decides),
@@ -180,21 +181,14 @@ export function ItemNotes({ items, acked, setAcked }: { items: FaItem[]; acked: 
 /** Items in the cart whose warning has not been ticked. */
 export const unackedWarnings = (items: FaItem[], acked: string[]) => items.filter(item => item.warningNote && !acked.includes(item.id));
 
-export function TicketPanel({ items, cart, avail, onQty, who, setWho, dept, setDept, departments, reason, setReason, requireName, children, onSubmit, busy, err, submitLabel, hint, compact = false, employees, whoId = '', setWhoId, acked, setAcked }: {
+export function TicketPanel({ items, cart, avail, onQty, names, who, whoId = '', onWho, whoPlaceholder, whoHint, dept, setDept, departments, reason, setReason, requireName, children, onSubmit, busy, err, submitLabel, hint, compact = false, acked, setAcked }: {
   items: FaItem[]; cart: Cart; avail: (item: FaItem) => number; onQty: (key: string, qty: number) => void;
-  who: string; setWho: (v: string) => void; dept: string; setDept: (v: string) => void; departments: string[]; reason: string; setReason: (v: string) => void;
+  /** Where typed names are looked up (WhoField). */ names: NameSource; who: string; /** The employee picked from the register ('' = nobody in it). */ whoId?: string; onWho: (name: string, id: string) => void; whoPlaceholder: string; whoHint?: string; dept: string; setDept: (v: string) => void; departments: string[]; reason: string; setReason: (v: string) => void;
   requireName: boolean; children?: ReactNode; onSubmit: () => void; busy: boolean; err: string; submitLabel: string; hint?: ReactNode;
   /** Phone (QR page): quantities change by tapping only; on desktop the number can also be typed. */ compact?: boolean;
-  /** Staff screens only: the company's employee register, offered while typing a name or code. Never passed on the open QR page. */ employees?: FirstAidEmployee[];
-  /** The employee picked from the register ('' = typed by hand). */ whoId?: string; setWhoId?: (id: string) => void;
   /** Items whose warning was ticked as read. */ acked: string[]; setAcked: (ids: string[]) => void;
 }) {
   const [deptOther, setDeptOther] = useState(false);
-  const [sugOpen, setSugOpen] = useState(false); const [sugCursor, setSugCursor] = useState(0);
-  const pickedEmployee = whoId ? employees?.find(e => e.id === whoId) : undefined;
-  const whoNeedle = who.trim().toLowerCase();
-  const suggestions = useMemo(() => (!employees || whoId || whoNeedle.length < 2 ? [] : employees.filter(e => `${e.name} ${e.code}`.toLowerCase().includes(whoNeedle)).slice(0, 6)), [employees, whoId, whoNeedle]);
-  const pickEmployee = (e: FirstAidEmployee) => { setWho(e.name); setWhoId?.(e.id); setDept(e.department); setDeptOther(false); setSugOpen(false); };
   const lines = cartLines(items, cart);
   const total = lines.filter(l => l.usage !== 'use').reduce((s, l) => s + l.qty, 0);
   const uses = lines.filter(l => l.usage === 'use').reduce((s, l) => s + l.qty, 0);
@@ -214,27 +208,14 @@ export function TicketPanel({ items, cart, avail, onQty, who, setWho, dept, setD
           </div>
         </div></div>)}
       </div>
-      <div>
-        <label className="block text-sm font-medium text-gray-800 mb-1" htmlFor="tk-who">ผู้เบิกยา {requireName ? <span style={{ color: VIZ.accent }}>* จำเป็น</span> : <span className="font-normal text-gray-500">(ไม่บังคับ)</span>}</label>
-        <div className="relative">
-          <input id="tk-who" value={who} autoComplete="off" role={employees ? 'combobox' : undefined} aria-expanded={employees ? sugOpen && suggestions.length > 0 : undefined} aria-controls={employees ? 'tk-who-hits' : undefined}
-            onChange={e => { setWho(e.target.value); setWhoId?.(''); setSugOpen(true); setSugCursor(0); }} onFocus={() => setSugOpen(true)} onBlur={() => setSugOpen(false)}
-            onKeyDown={e => { if (!sugOpen || !suggestions.length) return; if (e.key === 'ArrowDown') { e.preventDefault(); setSugCursor(c => Math.min(suggestions.length - 1, c + 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); setSugCursor(c => Math.max(0, c - 1)); } else if (e.key === 'Enter' && suggestions[sugCursor]) { e.preventDefault(); pickEmployee(suggestions[sugCursor]); } else if (e.key === 'Escape') { e.stopPropagation(); setSugOpen(false); } }}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-base text-gray-900" placeholder={employees ? 'พิมพ์ชื่อ หรือรหัสพนักงาน' : 'ชื่อ-นามสกุล หรือรหัสพนักงาน'} />
-          {sugOpen && suggestions.length > 0 && (
-            <ul id="tk-who-hits" role="listbox" className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-              {suggestions.map((e, i) => <li key={e.id} role="option" aria-selected={i === sugCursor}><button type="button" onMouseDown={ev => ev.preventDefault()} onMouseEnter={() => setSugCursor(i)} onClick={() => pickEmployee(e)} className={`block w-full px-3 py-2 text-left ${i === sugCursor ? 'bg-[#4E79A7]/10' : ''}`}><span className="block truncate font-medium text-gray-900">{e.name}</span><span className="block truncate text-xs text-gray-600">{[e.code ? `รหัส ${e.code}` : '', e.department].filter(Boolean).join(' · ') || 'ไม่ระบุแผนก'}</span></button></li>)}
-              <li className="border-t border-gray-100 bg-gray-50 px-3 py-1.5 text-xs text-gray-600">ไม่พบชื่อในรายการ → พิมพ์ชื่อต่อได้เลย แล้วเลือกแผนกด้านล่าง</li>
-            </ul>)}
-        </div>
-        {pickedEmployee ? <p className="mt-2 text-sm text-gray-700"><span style={{ color: VIZ.positive }}>✓ จากรายชื่อพนักงาน</span> · {[pickedEmployee.code ? `รหัส ${pickedEmployee.code}` : '', `แผนก ${pickedEmployee.department || 'ไม่ระบุ'}`].filter(Boolean).join(' · ')}</p> : <>
-        <div className="flex flex-wrap gap-1.5 mt-2">
+      <WhoField id="tk-who" source={names} who={who} whoId={whoId} onWho={onWho} placeholder={whoPlaceholder} hint={whoHint}
+        label={<>ผู้เบิกยา {requireName ? <span style={{ color: VIZ.accent }}>* จำเป็น</span> : <span className="font-normal text-gray-500">(ไม่บังคับ)</span>}</>}>
+        <div role="group" aria-label="แผนก" className="mt-2 flex flex-wrap gap-1.5">
           {depts.map(d => <button key={d} type="button" onClick={() => { setDeptOther(false); setDept(dept === d ? '' : d); }} className={pill(dept === d && !deptOther)} style={dept === d && !deptOther ? { background: FA_GREEN } : undefined}>{d}</button>)}
           <button type="button" onClick={() => { setDeptOther(o => !o); if (!deptOther) setDept(''); }} className={pill(deptOther)} style={deptOther ? { background: FA_GREEN } : undefined}>อื่น ๆ</button>
         </div>
         {deptOther && <input value={dept} onChange={e => setDept(e.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-base text-gray-900" placeholder="พิมพ์ชื่อแผนก / บริษัท" aria-label="แผนกอื่น" autoFocus />}
-        </>}
-      </div>
+      </WhoField>
       <div>
         <div className="text-sm font-medium text-gray-800 mb-1">อาการ / เหตุผล <span className="font-normal text-gray-500">(ไม่บังคับ)</span></div>
         <div className="flex flex-wrap gap-1.5">{REASONS.map(r => <button key={r} type="button" onClick={() => setReason(reason === r ? '' : r)} className={pill(reason === r)} style={reason === r ? { background: FA_GREEN } : undefined}>{r}</button>)}</div>

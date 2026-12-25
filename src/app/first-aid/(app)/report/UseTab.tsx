@@ -166,7 +166,7 @@ export function UseTab({ state, visits, cancelled, first, watch, period, year, s
         </div>
         {(f.all || list.length <= LIST + 1 ? list : list.slice(0, LIST)).map((v, i, shown) => {
           const open = f.open === v.id; const newDay = !i || shown[i - 1].date !== v.date; const kept = open ? whyKept(v) : ''; const e = v.events[0]; const lots = open ? [...new Set(v.events.flatMap(lotText))] : [];
-          const details: [string, string][] = open ? [['แผนก', v.department || 'ไม่ระบุ'], ['จุด', point.get(v.locationId) || '—'], ...(e.onBehalf && e.requester?.name ? [['เบิกแทนโดย', e.requester.name] as [string, string]] : []), ...(e.note && v.channel !== 'legacy' ? [['ที่บอกไว้', e.note] as [string, string]] : []), ...(lots.length ? [['ล็อต', lots.join(', ')] as [string, string]] : []), ['บันทึก', recordedBy(v)]] : [];
+          const details: [string, string][] = open ? [...(v.typed ? [['พิมพ์มาว่า', v.typed] as [string, string]] : []), ['แผนก', v.department || 'ไม่ระบุ'], ['จุด', point.get(v.locationId) || '—'], ...(e.onBehalf && e.requester?.name ? [['เบิกแทนโดย', e.requester.name] as [string, string]] : []), ...(e.note && v.channel !== 'legacy' ? [['ที่บอกไว้', e.note] as [string, string]] : []), ...(lots.length ? [['ล็อต', lots.join(', ')] as [string, string]] : []), ['บันทึก', recordedBy(v)]] : [];
           return (
             <div key={v.id} className="px-4" style={{ background: open ? '#F6F8FA' : undefined }}>
               <button type="button" aria-expanded={open} onClick={() => setKept({ ...f, open: open ? '' : v.id })} className={`grid w-full grid-cols-[54px_minmax(0,1fr)_auto] gap-x-2.5 py-[9px] text-left ${newDay && i ? 'border-t border-[#E5E7EB]' : ''}`}>

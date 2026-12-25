@@ -19,7 +19,11 @@ export default function DispensePage() {
   const locationId = locations.some(l => l.id === chosen) ? chosen : scope !== 'all' && locations.some(l => l.id === scope) ? scope : locations[0]?.id || '';
   const loc = locations.find(l => l.id === locationId);
   const [cart, setCart] = useState<Cart>({});
-  const [who, setWho] = useState(''); const [whoId, setWhoId] = useState(''); const [dept, setDept] = useState(''); const [reason, setReason] = useState(''); const [note, setNote] = useState('');
+  const [who, setWho] = useState(''); const [whoId, setWhoId] = useState(''); const [dept, setDept] = useState('');
+  const names = useMemo(() => ({ employees: state?.employees || [] }), [state]);
+  // The department chosen for the last person is not this one's: the register has it, or it is asked for again.
+  const onWho = (name: string, id: string) => { setErr(''); setWho(name); setWhoId(id); if (id && id !== whoId) setDept(''); };
+  const [reason, setReason] = useState(''); const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [date, setDate] = useState(bangkokToday());
   const [log, setLog] = useState<FaEvent[] | null>(null);
@@ -52,7 +56,7 @@ export default function DispensePage() {
     setBusy(true); setErr('');
     const noteText = [reason, note.trim()].filter(Boolean).join(' · ').slice(0, 500);
     try {
-      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, note: noteText, acknowledged: acked.filter(id => picked.some(l => l.item.id === id)), ...(whoId ? { requesterId: whoId } : who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
+      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, note: noteText, acknowledged: acked.filter(id => picked.some(l => l.item.id === id)), ...(whoId ? { requesterId: whoId, requesterPerson: { department: dept.trim() } } : who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
       rememberQty(cart); window.localStorage.setItem(DEPT_KEY, dept.trim());
       setToast({ type: 'success', msg: `บันทึกการจ่าย ${lines.length} รายการ${who.trim() ? ` · ${who.trim()}` : ''} แล้ว` });
       setCart({}); setAcked([]); setWho(''); setWhoId(''); setReason(''); setNote(''); setDate(bangkokToday());
@@ -85,7 +89,7 @@ export default function DispensePage() {
         </section>
         <aside className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 lg:sticky lg:top-20">
           <h2 className="font-semibold text-gray-900 mb-3">ใบจ่ายยา</h2>
-          <TicketPanel acked={acked} setAcked={setAcked} items={state.items} cart={cart} avail={avail} onQty={setQty} who={who} setWho={setWho} dept={dept} setDept={setDept} departments={state.departments} reason={reason} setReason={setReason} requireName={loc.requireRequester} employees={state.employees} whoId={whoId} setWhoId={setWhoId} onSubmit={() => void save()} busy={busy} err={err} submitLabel="บันทึกการจ่าย" hint={<>ผู้บันทึก {state.session.name} · เวลาเก็บอัตโนมัติ · จ่ายจากล็อตที่หมดอายุก่อน · ยาแบ่งใช้ (ล้างตา ยานวด) กด “ใช้ 1 ครั้ง” ไม่ตัดสต๊อก</>}>
+          <TicketPanel acked={acked} setAcked={setAcked} items={state.items} cart={cart} avail={avail} onQty={setQty} names={names} who={who} whoId={whoId} onWho={onWho} whoPlaceholder="พิมพ์ชื่อ นามสกุล หรือรหัสพนักงาน" dept={dept} setDept={setDept} departments={state.departments} reason={reason} setReason={setReason} requireName={loc.requireRequester} onSubmit={() => void save()} busy={busy} err={err} submitLabel="บันทึกการจ่าย" hint={<>ผู้บันทึก {state.session.name} · เวลาเก็บอัตโนมัติ · จ่ายจากล็อตที่หมดอายุก่อน · ยาแบ่งใช้ (ล้างตา ยานวด) กด “ใช้ 1 ครั้ง” ไม่ตัดสต๊อก</>}>
             <input value={note} onChange={e => setNote(e.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900" placeholder="หมายเหตุเพิ่มเติม (ไม่บังคับ)" aria-label="หมายเหตุ" onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} />
           </TicketPanel>
         </aside>

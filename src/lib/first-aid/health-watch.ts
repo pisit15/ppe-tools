@@ -7,7 +7,8 @@
  * one day (a second ticket minutes later is the same complaint); team-box refills, masks and other supplies do not count.
  */
 import type { HealthGroupId } from './health';
-import { similarPeople, type Visit } from './visits';
+import type { Register } from './register';
+import { countedAs, similarPeople, type Visit } from './visits';
 
 /** Listed when either rule is met. Chosen by the owner on 11 Dec 2026; not a medical standard. */
 export const WATCH_RULES = [{ days: 30, visits: 4 }, { days: 90, visits: 8 }] as const;
@@ -27,6 +28,7 @@ export type HealthWatch = {
   people: WatchPerson[]; clusters: WatchCluster[];
   /** illness and wound visits that name somebody, and those that name nobody and so cannot be followed */ named: number; unnamed: number;
   /** pairs of names one letter apart: probably one person, for somebody who knows them to check */ similar: { key: string; name: string; department: string; visits: Visit[] }[][];
+  /** names on the tickets that are counted as somebody in the register (one letter off, or a code) */ merged: { typed: string; name: string }[];
 };
 
 const shiftDate = (date: string, days: number) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -38,7 +40,7 @@ function identity(visits: Visit[]) {
 }
 
 /** `visits` = every point of the company together: a person who uses two cabinets is still one person. */
-export function healthWatch(visits: Visit[], today: string): HealthWatch {
+export function healthWatch(visits: Visit[], today: string, register: Register | null = null): HealthWatch {
   const starts = WATCH_RULES.map(r => shiftDate(today, -(r.days - 1))); const from = shiftDate(today, -(WATCH_DAYS - 1));
   const recent = visits.filter(v => v.dayKnown && v.date >= from && v.date <= today);
   const sick = recent.filter(v => v.pile !== 'supply');
@@ -61,6 +63,6 @@ export function healthWatch(visits: Visit[], today: string): HealthWatch {
     .filter(c => c.people >= CLUSTER_PEOPLE).sort((a, b) => b.people - a.people || b.visits.length - a.visits.length);
 
   const everyone = byPerson(recent);
-  const similar = similarPeople(recent).map(pair => pair.map(key => ({ key, ...identity(everyone.get(key)!), visits: everyone.get(key)! })));
-  return { from, to: today, starts, people, clusters, named: sick.filter(v => v.person).length, unnamed: sick.filter(v => !v.person).length, similar };
+  const similar = similarPeople(recent, register).map(pair => pair.map(key => ({ key, ...identity(everyone.get(key)!), visits: everyone.get(key)! })));
+  return { from, to: today, starts, people, clusters, named: sick.filter(v => v.person).length, unnamed: sick.filter(v => !v.person).length, similar, merged: countedAs(recent) };
 }

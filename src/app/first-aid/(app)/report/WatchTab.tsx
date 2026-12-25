@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { healthShort, type HealthGroupId } from '@/lib/first-aid/health';
 import { CLUSTER_PEOPLE, WATCH_DAYS, WATCH_RULES, daysOf, type HealthWatch } from '@/lib/first-aid/health-watch';
+import type { Register } from '@/lib/first-aid/register';
 import type { Visit } from '@/lib/first-aid/visits';
 import { VIZ, addDays, fmtInt, thaiDate } from '../../_components/fa';
 import { Cells, LeftCard, TONE, card, columns, fine, labelled, plainButton, rule } from './look';
@@ -18,7 +19,7 @@ const PAIRS = 6;
  * cabinet, so they can ask how the person is. Every point of the company is counted together, whichever point is
  * chosen above, and there is nothing to export or print here on purpose.
  */
-export function WatchTab({ watch, registered }: { watch: HealthWatch; /** folded names in the employee register */ registered: Set<string> }) {
+export function WatchTab({ watch, register }: { watch: HealthWatch; register: Register }) {
   const [chosen, setChosen] = useState('');
   const often = watch.people.filter(p => p.level === 'watch'); const near = watch.people.filter(p => p.level === 'near');
   const people = [...often, ...near].map(p => ({ id: `p:${p.key}`, ...p }));
@@ -53,7 +54,7 @@ export function WatchTab({ watch, registered }: { watch: HealthWatch; /** folded
   const complaints = [...tally].map(([id, days]) => ({ id, days: days.size })).sort((a, b) => b.days - a.days); const repeated = person ? complaints.filter(c => c.days >= 3) : [];
   const advice = person ? (repeated.length ? `${repeated.map(c => healthShort(c.id)).join(' และ ')} ซ้ำหลายครั้ง ควรถามว่าเป็นต่อเนื่องหรือไม่ และแนะนำให้พบแพทย์` : 'ควรถามว่าอาการเป็นอย่างไร และแนะนำให้พบแพทย์ถ้ายังไม่ดีขึ้น')
     : cluster ? 'อาจมาจากลักษณะงานหรือสภาพแวดล้อม ควรดูที่หน้างาน ไม่ใช่ที่ตัวบุคคล'
-      : 'ถ้าเป็นคนเดียวกัน ครั้งต่อไปให้เลือกชื่อจากทะเบียนพนักงานตอนจ่ายยา ระบบจะนับรวมเป็นคนเดียว ใบเก่าแก้ชื่อไม่ได้ จึงยังนับแยกเป็น 2 คน';
+      : 'ถ้าเป็นคนเดียวกัน ให้เพิ่มชื่อที่ถูกในทะเบียนพนักงาน (eashe.org) แล้วระบบจะนับรวมเป็นคนเดียวเอง ทั้งใบเก่าและใบใหม่';
 
   return (<>
     <p className="rounded-xl border border-[#C9D7E6] bg-[#F0F5FA] px-3.5 py-2.5 text-[#27466B]"><strong>หน้านี้มีชื่อคน</strong> ใช้สอบถามอาการและแนะนำให้พบแพทย์เท่านั้น ไม่ใช้ประเมินผลงานหรือการลา ไม่ส่งต่อ จึงไม่มีปุ่มส่งออก</p>
@@ -86,7 +87,12 @@ export function WatchTab({ watch, registered }: { watch: HealthWatch; /** folded
             <p>ชื่อคล้ายกัน {fmtInt(pairs.length)} คู่ ต่างกัน 1 ตัวอักษร อาจเป็นคนเดียวกัน</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">{pairs.slice(0, PAIRS).map(p => <button key={p.id} type="button" aria-pressed={current === p.id} onClick={() => setChosen(p.id)} className={`${plainButton} h-auto! min-h-9 whitespace-normal! py-1.5 text-left max-sm:min-h-11`} style={{ background: current === p.id ? TONE.picked : undefined }}>{p.names.map(n => n.name).join(' กับ ')}</button>)}{pairs.length > PAIRS && <span className={`self-center ${fine}`}>และอีก {fmtInt(pairs.length - PAIRS)} คู่</span>}</div>
           </div>)}
-        <p className={`border-t px-4 pb-3 pt-2.5 ${rule} ${fine}`}>1 จุด = 1 วันที่มาเบิกเพราะเจ็บป่วยหรือมีแผล · แถบสี = {WATCH_RULES[0].days} วันล่าสุด · คนเดียวกันนับครั้งเดียว แม้พิมพ์แผนก เว้นวรรค หรือคำนำหน้าต่างกัน · นับรวมทุกจุดของบริษัท · เกณฑ์นี้ใช้เริ่มสอบถาม ไม่ใช่การวินิจฉัย</p>
+        {watch.merged.length > 0 && (
+          <div className={`border-t px-4 py-2.5 ${rule}`}>
+            <p>พิมพ์ชื่อไม่ตรงทะเบียน {fmtInt(watch.merged.length)} แบบ นับเป็นคนในทะเบียนแล้ว</p>
+            <ul className="mt-1 text-[13px] text-[#5B6470]">{watch.merged.slice(0, PAIRS).map(m => <li key={m.typed}>{m.typed} → <span className="text-[#1F2937]">{m.name}</span></li>)}{watch.merged.length > PAIRS && <li>และอีก {fmtInt(watch.merged.length - PAIRS)} แบบ</li>}</ul>
+          </div>)}
+        <p className={`border-t px-4 pb-3 pt-2.5 ${rule} ${fine}`}>1 จุด = 1 วันที่มาเบิกเพราะเจ็บป่วยหรือมีแผล · แถบสี = {WATCH_RULES[0].days} วันล่าสุด · คนเดียวกันนับครั้งเดียว แม้พิมพ์แผนก เว้นวรรค หรือคำนำหน้าต่างกัน หรือชื่อผิดจากทะเบียนไป 1 ตัวอักษร · นับรวมทุกจุดของบริษัท · เกณฑ์นี้ใช้เริ่มสอบถาม ไม่ใช่การวินิจฉัย</p>
       </LeftCard>
 
       {shown.length > 0 && (
@@ -94,7 +100,7 @@ export function WatchTab({ watch, registered }: { watch: HealthWatch; /** folded
           <div className={`flex flex-col gap-2 border-b px-4 pb-3.5 pt-3 ${rule}`}>
             <div><h2 className="text-[17px] font-bold leading-[26px]">{person ? person.name : cluster ? healthShort(cluster.group) : 'ชื่อคล้ายกัน'}</h2>
               <span className="text-[13px] text-[#5B6470]">{person ? [person.department, `มา ${fmtInt(person.counts[0])} วันใน ${WATCH_RULES[0].days} วัน`, `${fmtInt(person.counts[1])} วันใน ${WATCH_RULES[1].days} วัน`].filter(Boolean).join(' · ') : cluster ? `${cluster.department} · ${fmtInt(cluster.people)} คนใน ${WATCH_RULES[0].days} วัน` : 'ต่างกัน 1 ตัวอักษร'}</span></div>
-            {pair ? <ul className="flex flex-col gap-1">{pair.names.map(n => <li key={n.key}><strong>{n.name}</strong> <span className="text-[13px] text-[#5B6470]">{[n.department, `${fmtInt(n.visits.length)} ครั้ง`, registered.has(n.key) ? 'ตรงกับทะเบียนพนักงาน' : 'ไม่พบในทะเบียนพนักงาน'].filter(Boolean).join(' · ')}</span></li>)}</ul>
+            {pair ? <ul className="flex flex-col gap-1">{pair.names.map(n => <li key={n.key}><strong>{n.name}</strong> <span className="text-[13px] text-[#5B6470]">{[n.department, `${fmtInt(n.visits.length)} ครั้ง`, register.byKey.has(n.key) ? 'ตรงกับทะเบียนพนักงาน' : 'ไม่พบในทะเบียนพนักงาน'].filter(Boolean).join(' · ')}</span></li>)}</ul>
               : <div className="flex flex-wrap gap-1.5">{complaints.map(c => { const hot = repeated.includes(c); return <span key={c.id} className="rounded-full px-2.5 py-[3px] text-[13px]" style={{ background: hot ? '#FCE8D2' : '#EEF1F4', color: hot ? '#7A420C' : TONE.ink }}>{healthShort(c.id)} <strong>{fmtInt(c.days)}</strong> วัน</span>; })}</div>}
             <p>{advice}</p>
           </div>

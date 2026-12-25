@@ -5,6 +5,7 @@ import { WRITE_OFF_REASONS, type FaEvent, type FaItem, type FaLot, type Transact
 import { ConfirmButton, FA_GREEN, ItemImage, itemSub, Modal, Stepper, VIZ, balance, bangkokToday, btnPrimary, btnSecondary, errMsg, fmtInt, inputClass, labelClass, manage, openedContainers, personLabel, physicalQty, postTransaction, thaiDate, useFa } from './fa';
 import { ThaiDateInput } from './ThaiDateInput';
 import { ItemNotes } from './PickBoard';
+import { WhoField } from './WhoField';
 
 const REASONS = ['ปวดหัว / ไข้', 'ปวดท้อง / ท้องเสีย', 'คลื่นไส้', 'แพ้ / คัน', 'ปวดเมื่อย', 'บาดแผล', 'อื่น ๆ'];
 const WHO_KEY = 'fa.lastWho';
@@ -14,7 +15,8 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
   const { state, company, scope, refresh } = useFa();
   const locations = useMemo(() => (state?.locations || []).filter(l => !l.isRegister), [state]);
   const [locationId, setLocationId] = useState('');
-  const [qty, setQty] = useState(1); const [who, setWho] = useState(''); const [dept, setDept] = useState(''); const [note, setNote] = useState('');
+  const names = useMemo(() => ({ employees: state?.employees || [] }), [state]);
+  const [qty, setQty] = useState(1); const [who, setWho] = useState(''); const [whoId, setWhoId] = useState(''); const [dept, setDept] = useState(''); const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   // Shared bottles (Betadine scrub 500 ml…): a dispense is normally a use from the opened bottle, which leaves stock alone.
   // 'open' takes a new bottle out of stock and records the first use; 'stock' hands over whole sealed bottles.
@@ -24,7 +26,7 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
     if (!item) return;
     setQty(1); setNote(''); setErr(''); setMode(''); setAcked([]);
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(WHO_KEY) : null;
-    if (saved) { try { const v = JSON.parse(saved) as { who: string; dept: string }; setWho(v.who || ''); setDept(v.dept || ''); } catch { /* ignore */ } }
+    if (saved) { try { const v = JSON.parse(saved) as { who: string; dept: string }; setWho(v.who || ''); setWhoId(''); setDept(v.dept || ''); } catch { /* ignore */ } }
     const preferred = defaultLocation || (scope !== 'all' ? scope : '');
     const withStock = locations.filter(l => state && balance(state, item.id, l.id) > 0);
     setLocationId(preferred && withStock.some(l => l.id === preferred) ? preferred : withStock[0]?.id || preferred || locations[0]?.id || '');
@@ -55,7 +57,7 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
     if (locations.find(l => l.id === locationId)?.requireRequester && !who.trim()) { setErr('จุดนี้ต้องระบุชื่อผู้เบิกยา'); return; }
     setBusy(true); setErr('');
     try {
-      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, acknowledged: acked, note: note.trim(), ...(who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
+      await postTransaction(company, { idempotencyKey: crypto.randomUUID(), kind: 'issue', locationId, date: bangkokToday(), lines, acknowledged: acked, note: note.trim(), ...(whoId ? { requesterId: whoId, requesterPerson: { department: dept.trim() } } : who.trim() || dept.trim() ? { requesterId: 'manual', requesterPerson: { name: who.trim(), department: dept.trim() } } : {}) });
       window.localStorage.setItem(WHO_KEY, JSON.stringify({ who: '', dept: dept.trim() }));
       await refresh(); onDone(`${item.name}: ${summary} แล้ว`); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -80,9 +82,11 @@ export function DispenseModal({ item, onClose, onDone, defaultLocation }: { item
         <div className="flex items-center gap-2"><Stepper value={qty} onChange={setQty} max={how === 'stock' ? Math.max(1, avail) : 99} size={44} /><span className="text-sm text-gray-500">{how === 'stock' ? item.unit : 'ครั้ง'}</span></div>
       </div>
       <div className="flex flex-wrap gap-1.5 mb-3">{[1, 2, 4, 6, 10].map(n => <button key={n} type="button" onClick={() => setQty(how === 'stock' ? Math.min(n, Math.max(1, avail)) : n)} className={`rounded-full border px-3 py-1 text-sm ${qty === n ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={qty === n ? { background: FA_GREEN } : undefined}>{n}</button>)}</div>
-      <div className="grid grid-cols-2 gap-2 mb-2">
-        <div><label className={labelClass} htmlFor="dm-who">ผู้เบิกยา {locations.find(l => l.id === locationId)?.requireRequester ? <span style={{ color: VIZ.accent }}>*</span> : <span className="font-normal text-gray-500">(ไม่บังคับ)</span>}</label><input id="dm-who" className={inputClass} value={who} onChange={e => setWho(e.target.value)} placeholder="ชื่อ หรือรหัส" /></div>
-        <div><label className={labelClass} htmlFor="dm-dept">แผนก</label><input id="dm-dept" list="fa-depts" className={inputClass} value={dept} onChange={e => setDept(e.target.value)} placeholder="เช่น ผลิต" /><datalist id="fa-depts">{state.departments.map(d => <option key={d} value={d} />)}</datalist></div>
+      <div className="mb-3">
+        <WhoField id="dm-who" source={names} who={who} whoId={whoId} onWho={(name, id) => { setErr(''); setWho(name); setWhoId(id); if (id && id !== whoId) setDept(''); }} placeholder="พิมพ์ชื่อ นามสกุล หรือรหัสพนักงาน"
+          label={<>ผู้เบิกยา {locations.find(l => l.id === locationId)?.requireRequester ? <span style={{ color: VIZ.accent }}>*</span> : <span className="font-normal text-gray-500">(ไม่บังคับ)</span>}</>}>
+          <div className="mt-2"><label className={labelClass} htmlFor="dm-dept">แผนก</label><input id="dm-dept" list="fa-depts" className={inputClass} value={dept} onChange={e => setDept(e.target.value)} placeholder="เช่น ผลิต" /><datalist id="fa-depts">{state.departments.map(d => <option key={d} value={d} />)}</datalist></div>
+        </WhoField>
       </div>
       <div className="flex flex-wrap gap-1.5 mb-3">{REASONS.map(r => <button key={r} type="button" onClick={() => setNote(n => (n === r ? '' : r))} className={`rounded-full border px-3 py-1 text-sm ${note === r ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-700'}`} style={note === r ? { background: FA_GREEN } : undefined}>{r}</button>)}</div>
       <input className={inputClass} value={note} onChange={e => setNote(e.target.value)} placeholder="อาการ / หมายเหตุ (ไม่บังคับ)" aria-label="หมายเหตุ" />

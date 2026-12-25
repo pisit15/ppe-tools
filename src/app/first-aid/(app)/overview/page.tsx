@@ -54,7 +54,7 @@ export default function OverviewPage() {
   return <Overview data={data} loading={loading} stamp={stamp} error={error} reload={() => void load()} open={open} />;
 }
 
-const CACHE_KEY = 'fa.overview.v4'; // v4: counted in visits, by the report's rules
+const CACHE_KEY = 'fa.overview.v5'; // v5: people counted through the employee register, as in the report
 function readCache(): { at: number; data: FaOverview } | null {
   if (typeof window === 'undefined') return null;
   try {
