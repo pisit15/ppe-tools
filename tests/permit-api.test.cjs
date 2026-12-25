@@ -333,6 +333,24 @@ test('the preview prints the real form from server templates, invents nothing an
   assert.equal((await ok('fmt', 'GET', 'permits')).total, before);
 });
 
+test('two accounts of one person count as one person', async () => {
+  // As in production: a company account from eashe.org and a personal one, with the same name and sometimes a title.
+  await fixture.db.exec("alter table company_users add column display_name text; insert into company_users(id,username,password,company_id,company_name,display_name) values (301,'Kalyanat','x','amt','AMT','กัลยา วงษ์ดี'); insert into tools_users(id,username,password,company_id,company_name,display_name) values ('dddddddd-1111-4111-8111-111111111111','kalyanat','y','amt','AMT','นางสาวกัลยา  วงษ์ดี')");
+  const company = 'company_users:301', personal = 'tools_users:dddddddd-1111-4111-8111-111111111111', staff = (await ok('admin', 'GET', 'members')).data;
+  assert.deepEqual([company, personal].map(k => staff.find(s => s.key === k).username), ['Kalyanat', 'kalyanat'], 'the settings page can tell them apart');
+  await ok('admin', 'POST', 'members', { actor_key: company, role: 'area_owner' }); await ok('admin', 'POST', 'members', { actor_key: personal, role: 'safety' });
+  const same = await call('admin', 'POST', 'locations', { name: 'โกดัง 9', area_owner: company, safety: personal });
+  assert.equal(same.status, 400); assert.match(same.body.error, /คนละคน/);
+  const area = (await ok('admin', 'POST', 'locations', { name: 'โกดัง 9', area_owner: company, safety: 'company_users:102' })).data[0];
+  assert.equal((await call('admin', 'PATCH', 'locations', { ids: [area.id], safety: personal })).status, 400);
+  await ok('admin', 'PATCH', 'locations', { ids: [area.id], active: false }); await ok('admin', 'PATCH', 'locations', { ids: [area.id], active: true });
+
+  const refused = async (who, data, reason) => { const p = (await ok(who, 'POST', 'permits', { data })).data, r = await call(who, 'POST', `permits/${p.id}`, { version: p.version, action: 'submit', signature, confirm: true }); assert.equal(r.status, 400); assert.match(r.body.error, reason); };
+  await refused('fmt', job(general, { location: 'ลานจอดรถ', approvers: { area_owner: company, safety: personal } }), /จป\.ต้องเป็นคนละคน/);
+  cookies.personal = issueToolsSession(await row('tools_users', 'kalyanat'), 'tools_users');
+  await refused('personal', job(general, { locationId: area.id, contractorName: 'บริษัท ก' }), /เจ้าของพื้นที่ต้องไม่ใช่ผู้ขอ/);
+});
+
 test('an account stops working the moment it expires', async () => {
   await fixture.db.exec("update wp_contractors set starts_at=now()-interval '2 days',expires_at=now()-interval '1 minute' where username='amt-req02'");
   assert.equal((await call('roof', 'GET', 'permits')).status, 401);

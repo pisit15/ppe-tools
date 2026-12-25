@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { load } = require('./permit-helpers.cjs');
 const { PERMIT_SEEDS } = load('src/lib/permit/legacy-catalog.ts');
 const { AMT_V2_SEEDS } = load('src/lib/permit/amt-forms.ts');
+const { labelPeople, samePerson } = load('src/lib/permit/people.ts');
 const { blankDraft, draftApprovers, draftData, draftFrom, draftIssues, draftTemplates, draftTimes, hasContent, OTHER_AREA, paperOnly } = load('src/lib/permit/draft.ts');
 const { validateData, assertReady } = load('src/lib/permit/validation.ts');
 const { transition } = load('src/lib/permit/workflow.ts');
@@ -122,6 +123,17 @@ function stored(d, c = ctx(), over = {}) {
   const data = { ...validateData(draftData(d, c), c.templates, { draft: true }), events: [{ id: '1', actor: actor.key, name: actor.name, action: 'create', at: new Date().toISOString(), note: '' }] };
   return { id: crypto.randomUUID(), company_id: 'amt', created_by: actor.key, status: 'draft', version: 3, permit_no: null, created_at: '', updated_at: '', data, ...over };
 }
+test('a second account of the same person is not somebody else', () => {
+  const me = { ...owner, key: 'tools_users:a', name: 'มาลี ใจดี', department: undefined };
+  const people = [{ actor_key: 'company_users:1', role: 'area_owner', display_name: 'นางมาลี ใจดี' }, { actor_key: 'company_users:3', role: 'area_owner', display_name: 'ธนา' }, { actor_key: 'company_users:2', role: 'safety', display_name: 'นิดา' }];
+  assert.deepEqual(draftApprovers(filled(), ['area_owner', 'safety'], ctx({ actor: me, directory: people })).approvers, { area_owner: 'company_users:3', safety: 'company_users:2' });
+  const both = people.map(p => (p.role === 'safety' ? { ...p, display_name: 'ธนา' } : p));
+  assert.ok(labels(filled(), ctx({ actor: me, directory: both })).includes('จป.ต้องเป็นคนละคนกับผู้อนุมัติคนอื่น'));
+  // Requester accounts carry first names only, so they are compared by account.
+  assert.equal(samePerson({ key: 'contractor:1', name: 'ธนา' }, { key: 'company_users:3', name: 'ธนา' }), false);
+  assert.deepEqual(labelPeople([{ key: 'company_users:1', name: 'มาลี' }, { key: 'tools_users:a', name: 'มาลี' }, { key: 'company_users:2', name: 'นิดา' }]).map(p => p.label), ['มาลี (บัญชี eashe.org)', 'มาลี (บัญชี EA SHE Tools)', 'นิดา']);
+});
+
 test('a stored draft opens exactly as it was left', () => {
   const d = filled({ spot: 'แนวเสา C4', codes: ['AHS-004'], answers: { ...filled().answers, 'AHS-004': { access: 'สูง 3 เมตร', equipment_mewp: 'yes', ppe_harness: 'yes', check_3: 'yes' } }, project: true });
   const p = stored(d), again = draftFrom(p, ctx());

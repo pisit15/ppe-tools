@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { codeOf, CODE_RANK, returned, turnOf, waited } from "@/lib/permit/board";
 import { blankDraft, draftFrom, draftIssues, hasContent, type DraftContext } from "@/lib/permit/draft";
+import { accountLabel } from "@/lib/permit/people";
 import { addDays, bkkDay, dayName, HOUR, lasting, span } from "@/lib/permit/time";
 import { ROLE_LABELS, type Permit, type PermitRow } from "@/lib/permit/types";
 import { errorText, permitApi, PermitError } from "./api";
@@ -190,7 +191,7 @@ export default function PermitWorkspace({ company, meta, onRefreshMeta, onLogout
           return <button type="button" key={id} className={`wp-nv${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={() => go({ view: id } as Route)}>{label}{id === "home" && todo.length > 0 && <b>{todo.length}</b>}</button>;
         })}
         <button type="button" className="wp-me" aria-expanded={menu} aria-label="บัญชีของคุณ" onClick={() => setMenu(!menu)}><span className="wp-av" aria-hidden="true">{actor.name.trim().slice(0, 1).toUpperCase()}</span><span className="wp-mt">{actor.name}<small>{role}</small></span></button>
-        {menu && <div className="wp-menu"><p>{actor.name} · {role}</p>
+        {menu && <div className="wp-menu"><p>{actor.name} · {role}{!actor.contractor && !actor.admin && ` · ${accountLabel(actor.key)}`}</p>
           <button type="button" className="wp-who" onClick={() => { void signOut().catch(e => say(errorText(e), "error")); }}>ออกจากระบบ</button></div>}
       </div></nav>
       <main className="wp-main">

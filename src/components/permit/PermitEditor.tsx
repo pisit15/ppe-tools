@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ROLE_SHORT } from "@/lib/permit/board";
-import { draftApprovers, draftData, draftIssues, draftTemplates, hasContent, OTHER_AREA, workerLines, type Draft, type DraftContext, type DraftFile } from "@/lib/permit/draft";
+import { draftApprovers, draftData, draftIssues, draftTemplates, hasContent, isRequester, OTHER_AREA, signersFor, workerLines, type Draft, type DraftContext, type DraftFile } from "@/lib/permit/draft";
 import { fieldShort as controlName, GENERAL_CODE, GENERAL_ICON, hazardShort, riskOf, RISK_TYPES, workName } from "@/lib/permit/form-meta";
+import { labelPeople } from "@/lib/permit/people";
 import { controlsOf, formStep, hazardKey, isTickForm, type PermitIssue } from "@/lib/permit/readiness";
 import { addDays, bkkTime, DAY, dayStart, isClock, isDay, longDay } from "@/lib/permit/time";
 import { requiredRoles, ROLE_LABELS, type Permit, type PermitForm, type PermitRow, type PermitTemplate, type PermitVisit } from "@/lib/permit/types";
@@ -103,7 +104,7 @@ function focusField(id: string) {
 type Change = DraftStore["change"];
 
 function WorkStep({ d, ctx, change, clashes, roles, onCopy }: { d: Draft; ctx: DraftContext; change: Change; clashes: string[]; roles: ReturnType<typeof requiredRoles>; onCopy: (id: string) => void }) {
-  const { nameOf, today, directory } = usePermitTools(), tomorrow = addDays(today, 1);
+  const { nameOf, today } = usePermitTools(), tomorrow = addDays(today, 1);
   const active = new Map(ctx.templates.filter(t => t.active).map(t => [t.code, t] as [string, PermitTemplate]));
   const types = ctx.company === "amt"
     ? RISK_TYPES.map(r => ({ ...r, ready: active.has(r.code) }))
@@ -132,9 +133,9 @@ function WorkStep({ d, ctx, change, clashes, roles, onCopy }: { d: Draft; ctx: D
         <div className="wp-fld"><label className="wp-lab" htmlFor="f-spot">จุดทำงาน <small>ถ้ามี</small></label><input className="wp-in" id="f-spot" maxLength={120} placeholder="เช่น หลังคา แนวเสา C4" value={d.spot} onChange={e => change({ spot: e.target.value })} /></div>
       </div>
       {choose.length > 0 && <div className="wp-g2">{choose.map(role => {
-        const people = directory.filter(m => m.role === role && m.actor_key !== ctx.actor.key);
-        return <div className="wp-fld" key={role}><label className="wp-lab" htmlFor={`f-${role}`}>{ROLE_LABELS[role]}ที่จะอนุมัติ {area && role !== "project_manager" && <small>{area[role] === ctx.actor.key ? "คุณเป็นผู้ขอ จึงต้องให้คนอื่นอนุมัติ" : "คนเดิมของพื้นที่นี้ถูกถอนสิทธิ์แล้ว"}</small>}</label>
-          {people.length ? <Picker id={`f-${role}`} label={`${ROLE_LABELS[role]}ที่จะอนุมัติ`} value={d.approvers[role] || ""} placeholder="เลือกคน" options={people.map(m => ({ value: m.actor_key, label: m.display_name }))} onChange={v => change(x => ({ approvers: { ...x.approvers, [role]: v } }))} /> : <p className="wp-un" id={`f-${role}`} tabIndex={-1}>ยังไม่มีใครได้รับสิทธิ์นี้ ติดต่อผู้ดูแล SHE</p>}</div>;
+        const people = labelPeople(signersFor(ctx, role).map(m => ({ key: m.actor_key, name: m.display_name })));
+        return <div className="wp-fld" key={role}><label className="wp-lab" htmlFor={`f-${role}`}>{ROLE_LABELS[role]}ที่จะอนุมัติ {area && role !== "project_manager" && <small>{isRequester(ctx, area[role]) ? "คุณเป็นผู้ขอ จึงต้องให้คนอื่นอนุมัติ" : "คนเดิมของพื้นที่นี้ถูกถอนสิทธิ์แล้ว"}</small>}</label>
+          {people.length ? <Picker id={`f-${role}`} label={`${ROLE_LABELS[role]}ที่จะอนุมัติ`} value={d.approvers[role] || ""} placeholder="เลือกคน" options={people.map(p => ({ value: p.key, label: p.label }))} onChange={v => change(x => ({ approvers: { ...x.approvers, [role]: v } }))} /> : <p className="wp-un" id={`f-${role}`} tabIndex={-1}>ยังไม่มีใครได้รับสิทธิ์นี้ ติดต่อผู้ดูแล SHE</p>}</div>;
       })}</div>}
       <div className="wp-fld"><span className="wp-lab" id="l-when">วันและเวลา</span>
         <div className="wp-when">

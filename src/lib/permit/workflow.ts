@@ -74,7 +74,7 @@ export function transition(
       if (!owner || p.status !== "draft") deny();
       assertReady(d);
       {
-        const [first] = approverIssues(d, a.key);
+        const [first] = approverIssues(d, a);
         if (first) throw new AccessError(first.label, 400);
       }
       sign("request", "requester");

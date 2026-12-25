@@ -2,13 +2,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { activeTemplates } from "@/lib/permit/draft";
 import { GENERAL_CODE, RISK_TYPES, workName } from "@/lib/permit/form-meta";
+import { accountLabel, labelPeople, samePerson } from "@/lib/permit/people";
 import { bkkDay, shortDay } from "@/lib/permit/time";
 import type { PermitMemberRole, PermitTemplate } from "@/lib/permit/types";
 import { errorText, permitApi } from "./api";
 import TemplateManager from "./TemplateManager";
 import { Choice, Picker, usePermitTools } from "./ui";
 
-type Staff = { key: string; name: string };
+type Staff = { key: string; name: string; username: string };
 type Account = { id: string; username: string; display_name: string; contractor_name: string; requester_type: "employee" | "contractor"; department: string; starts_at: string; expires_at: string; active: boolean };
 type StepId = "sign" | "area" | "form" | "account";
 
@@ -30,9 +31,9 @@ export default function PermitSetup({ suggested, companyName, onRefresh }: { sug
     finally { setBusy(""); }
   }, [onRefresh, toast]);
 
-  const people = (role: PermitMemberRole) => directory.filter(m => m.role === role).map(m => ({ value: m.actor_key, label: m.display_name }));
+  const people = (role: PermitMemberRole) => labelPeople(directory.filter(m => m.role === role).map(m => ({ key: m.actor_key, name: m.display_name }))).map(p => ({ ...p, value: p.key }));
   const owners = people("area_owner"), shes = people("safety"), isOwner = new Set(owners.map(o => o.value)), isShe = new Set(shes.map(s => s.value));
-  const pair = owners.some(o => shes.some(s => s.value !== o.value));
+  const pair = owners.some(o => shes.some(s => !samePerson(o, s)));
   const staffed = locations.filter(l => l.active && isOwner.has(l.area_owner) && isShe.has(l.safety)).length, total = locations.filter(l => l.active).length + suggested.length;
   const active = activeTemplates(templates), formReady = company === "amt" ? active.has(GENERAL_CODE) : active.size > 0;
   const usable = accounts.filter(a => a.active && Date.parse(a.expires_at) > now);
@@ -69,8 +70,11 @@ function Signers({ staff, busy, run }: { staff: Staff[]; busy: string; run: Run 
   const has = (key: string, role: string) => directory.some(m => m.actor_key === key && m.role === role);
   const ticked = (key: string, role: string) => pending[`${key}:${role}`] ?? has(key, role);
   // Signers whose account was closed still need to be seen here so their rights can be removed.
-  const gone = [...new Map(directory.filter(m => staff.length && !staff.some(s => s.key === m.actor_key)).map(m => [m.actor_key, { key: m.actor_key, name: m.display_name, closed: true }])).values()];
-  const list = [...staff.map(s => ({ ...s, closed: false })), ...gone].filter(s => s.name.toLowerCase().includes(term.trim().toLowerCase())).sort((a, b) => a.name.localeCompare(b.name, "th"));
+  const gone = [...new Map(directory.filter(m => staff.length && !staff.some(s => s.key === m.actor_key)).map(m => [m.actor_key, { key: m.actor_key, name: m.display_name, username: "", closed: true }])).values()];
+  const everyone = labelPeople([...staff.map(s => ({ ...s, closed: false })), ...gone]), twice = everyone.some(s => s.label !== s.name);
+  const list = everyone.filter(s => `${s.name} ${s.username}`.toLowerCase().includes(term.trim().toLowerCase())).sort((a, b) => a.name.localeCompare(b.name, "th"));
+  /** Whose account a row is: people with two accounts are told apart by it, and a shared login does not say who signed. */
+  const origin = (s: Staff) => (s.username.toLowerCase() === company ? `${s.username} · บัญชีกลาง ใช้ร่วมกันหลายคน` : [s.username !== s.name && s.username, accountLabel(s.key)].filter(Boolean).join(" · "));
   async function toggle(s: { key: string; name: string }, role: PermitMemberRole, label: string) {
     const on = has(s.key, role), held = locations.filter(l => l.active && ((role === "area_owner" && l.area_owner === s.key) || (role === "safety" && l.safety === s.key))).length;
     const id = `${s.key}:${role}`;
@@ -83,9 +87,10 @@ function Signers({ staff, busy, run }: { staff: Staff[]; busy: string; run: Run 
   }
   const shown = all ? list : list.slice(0, 30);
   return <><p className="wp-note">ติ๊กจากบัญชีที่บริษัทมีอยู่แล้ว ต้องมีเจ้าของพื้นที่และ จป. อย่างน้อยอย่างละคน และเป็นคนละคนกัน</p>
+    {twice && <p className="wp-warn" role="note">บางคนมี 2 บัญชี ให้ติ๊กบัญชีที่เจ้าตัวใช้รหัสผ่านเข้าหน้านี้ ดูได้โดยให้เขาเข้าระบบแล้วกดชื่อตัวเอง</p>}
     {staff.length > 12 && <input className="wp-in text-gray-900 placeholder:text-gray-400" type="search" aria-label="ค้นหาบัญชี" placeholder="ค้นชื่อ" value={term} onChange={e => setTerm(e.target.value)} style={{ maxWidth: 320 }} />}
     <div className="wp-scr"><table className="wp-t tc"><thead><tr><th scope="col" style={{ width: "36%" }}>บัญชี</th>{roles.map(([r, label]) => <th scope="col" key={r}>{label}</th>)}</tr></thead>
-      <tbody>{shown.map(s => <tr key={s.key}><th scope="row"><b style={{ fontWeight: 600 }}>{s.name}</b>{s.closed && <span className="wp-un"> บัญชีปิดแล้ว</span>}</th>{roles.map(([r, label]) => <td key={r}><label className="wp-cbx"><input className="wp-cb" type="checkbox" aria-label={`${s.name} เป็น${label}`} checked={ticked(s.key, r)} disabled={busy !== "" || (s.closed && !has(s.key, r))} onChange={() => void toggle(s, r, label)} /></label></td>)}</tr>)}</tbody></table></div>
+      <tbody>{shown.map(s => <tr key={s.key}><th scope="row"><b style={{ fontWeight: 600 }}>{s.name}</b>{s.closed && <span className="wp-un"> บัญชีปิดแล้ว</span>}<small className="wp-note" style={{ display: "block", fontWeight: 400 }}>{origin(s)}</small></th>{roles.map(([r, label]) => <td key={r}><label className="wp-cbx"><input className="wp-cb" type="checkbox" aria-label={`${s.label} เป็น${label}`} checked={ticked(s.key, r)} disabled={busy !== "" || (s.closed && !has(s.key, r))} onChange={() => void toggle(s, r, label)} /><span className="wp-cbl" aria-hidden="true">{label}</span></label></td>)}</tr>)}</tbody></table></div>
     {list.length > shown.length && <button type="button" className="wp-lnk" onClick={() => setAll(true)}>ดูอีก {list.length - shown.length} บัญชี</button>}
     <p className="wp-note">ไม่เห็นชื่อที่ต้องการ ให้สร้างบัญชี EA SHE Tools ให้คนนั้นก่อน</p></>;
 }

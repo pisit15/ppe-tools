@@ -1,6 +1,7 @@
 // Everything a request still needs before it can be sent. The form uses the whole list to tell the requester what is
 // missing and where; the server refuses to accept a request while the same list is not empty.
 import { hazardShort, helpFor } from "./form-meta";
+import { samePerson, type Person } from "./people";
 import { requiredRoles, type PermitData, type PermitForm, type PermitRole } from "./types";
 
 /** step: "work", "crew" or "form:<code>". id: the element on the form to jump to. */
@@ -85,16 +86,17 @@ export function permitIssues(d: PermitData, now = Date.now()): PermitIssue[] {
   return out;
 }
 
-/** Every role needs its own signer, and nobody approves their own request. */
-export function approverIssues(d: PermitData, requester: string): { role: PermitRole; label: string }[] {
+/** Every role needs its own signer, and nobody approves their own request, also not through a second account. */
+export function approverIssues(d: PermitData, requester: Person, nameOf: (key: string) => string = () => ""): { role: PermitRole; label: string }[] {
   const names: Record<PermitRole, string> = { area_owner: "เจ้าของพื้นที่", safety: "จป.", project_manager: "ผู้จัดการโครงการ" };
-  const seen = new Set<string>(), out: { role: PermitRole; label: string }[] = [];
+  const seen: Person[] = [], out: { role: PermitRole; label: string }[] = [];
   for (const role of requiredRoles(d)) {
     const key = d.approvers[role];
-    if (!key) out.push({ role, label: `เลือก${names[role]}ที่จะอนุมัติ` });
-    else if (key === requester) out.push({ role, label: `${names[role]}ต้องไม่ใช่ผู้ขอ` });
-    else if (seen.has(key)) out.push({ role, label: `${names[role]}ต้องเป็นคนละคนกับผู้อนุมัติคนอื่น` });
-    if (key) seen.add(key);
+    if (!key) { out.push({ role, label: `เลือก${names[role]}ที่จะอนุมัติ` }); continue; }
+    const signer = { key, name: nameOf(key) };
+    if (samePerson(signer, requester)) out.push({ role, label: `${names[role]}ต้องไม่ใช่ผู้ขอ` });
+    else if (seen.some(p => samePerson(p, signer))) out.push({ role, label: `${names[role]}ต้องเป็นคนละคนกับผู้อนุมัติคนอื่น` });
+    seen.push(signer);
   }
   return out;
 }

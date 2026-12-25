@@ -121,6 +121,18 @@ for (const view of ['computer', 'phone']) test.describe(`on a ${view}`, () => {
     await expect(paper).toContainText(/WP-\d{4}-001/); await expect(paper).toContainText('ยังอนุมัติไม่ครบ ห้ามเริ่มงาน'); await expect(paper).toContainText(/เริ่มงาน\d+ .+ 25\d\d \d\d:\d\d/); await expect(paper.locator('.qr img')).toBeVisible(); await expect(paper.locator('.signs li')).toHaveCount(2);
   });
 
+  test('people with two accounts are told apart in the settings and told when they used the wrong one', async ({ browser }) => {
+    await sql(`alter table company_users add column display_name text; update company_users set display_name=case username when 'permit-owner2' then 'กัลยา วงษ์ดี' else username end;
+      insert into tools_users(id,username,password,company_id,company_name,display_name) select 'dddddddd-1111-4111-8111-111111111111','kalya',password,'amt','AMT','นางสาวกัลยา วงษ์ดี' from company_users where username='permit-owner2'; update wp_members set display_name='กัลยา วงษ์ดี' where actor_key='company_users:104';`);
+    const admin = await openAs(browser, view, errors, staff('audit-admin')); await admin.goto(`${HOME}&view=setup`); await admin.getByRole('button', { name: /^ผู้ลงนาม/ }).click();
+    await expect(admin.getByText('permit-owner2 · บัญชี eashe.org')).toBeVisible(); await expect(admin.getByText('kalya · บัญชี EA SHE Tools')).toBeVisible(); await expect(admin.getByText('บางคนมี 2 บัญชี')).toBeVisible();
+    await expect(admin.getByLabel('กัลยา วงษ์ดี (บัญชี eashe.org) เป็นเจ้าของพื้นที่')).toBeChecked(); const personal = admin.getByLabel('นางสาวกัลยา วงษ์ดี (บัญชี EA SHE Tools) เป็นเจ้าของพื้นที่'); await expect(personal).not.toBeChecked();
+    const kalya = await openAs(browser, view, errors, staff('kalya')); await expect(kalya.getByText('สิทธิ์ลงนามของคุณอยู่ที่บัญชี eashe.org')).toBeVisible(); await kalya.getByRole('button', { name: 'บัญชีของคุณ' }).click(); await expect(kalya.locator('.wp-menu')).toContainText('บัญชี EA SHE Tools');
+    await personal.check(); await expect(admin.getByText('นางสาวกัลยา วงษ์ดี เป็น เจ้าของพื้นที่ แล้ว')).toBeVisible(); await admin.getByRole('button', { name: /^พื้นที่และคนรับผิดชอบ/ }).click();
+    await admin.getByLabel('เจ้าของพื้นที่ อาคาร UT').selectOption({ label: 'นางสาวกัลยา วงษ์ดี (บัญชี EA SHE Tools)' }); await expect(admin.getByText(/บัญชี EA SHE Tools\) ดูแล อาคาร UT แล้ว/)).toBeVisible();
+    await kalya.reload(); await expect(kalya.getByText('ไม่มีอะไรรอคุณตอนนี้')).toBeVisible(); await expect(kalya.getByText('สิทธิ์ลงนามของคุณอยู่ที่')).toHaveCount(0);
+  });
+
   test('late answers never replace newer ones, and leaving removes what this device remembered', async ({ browser }) => {
     const kong = await openAs(browser, view, errors, accounts.employee, false); await fillRequest(kong, 'ล้างชิลเลอร์ CH-2', 'อาคาร UT'); await send(kong); await fillRequest(kong, 'ติดตั้งชั้นวาง', 'FB01 ชั้น 1'); await send(kong);
     const admin = await openAs(browser, view, errors, staff('audit-admin')), late = [];

@@ -1,5 +1,6 @@
 // The request form's own state, and how it becomes permit data. Pure, so every rule here is covered by tests.
 import { CHECK_NEEDS, CHIP_GROUPS, GENERAL_CODE, NO_FIRE, RISK_TYPES, fieldShort, hazardShort, touchesFire } from "./form-meta";
+import { samePerson } from "./people";
 import { approverIssues, controlsOf, hazardKey, isTickForm, permitIssues, type PermitIssue } from "./readiness";
 import { addDays, at, bkkDay, bkkTime, isClock, isDay } from "./time";
 import { requiredRoles, type Permit, type PermitActor, type PermitData, type PermitForm, type PermitLocation, type PermitRole, type PermitTemplate } from "./types";
@@ -27,7 +28,7 @@ export type Draft = {
   files: DraftFile[];
   dirty: boolean; savedAt?: number;
 };
-export type DraftContext = { company: string; templates: PermitTemplate[]; locations: PermitLocation[]; directory: { actor_key: string; role: string }[]; actor: PermitActor };
+export type DraftContext = { company: string; templates: PermitTemplate[]; locations: PermitLocation[]; directory: { actor_key: string; role: string; display_name: string }[]; actor: PermitActor };
 export const OTHER_AREA = "other";
 
 /** Newest active template of each form. */
@@ -55,13 +56,18 @@ export function draftTemplates(d: Draft, ctx: DraftContext): PermitTemplate[] {
 export const paperOnly = (ctx: DraftContext) => (ctx.company === "amt" ? RISK_TYPES.filter(r => !activeTemplates(ctx.templates).has(r.code)) : []);
 
 const isMember = (ctx: DraftContext, role: PermitRole, key?: string) => Boolean(key) && ctx.directory.some(m => m.role === role && m.actor_key === key);
+const memberName = (ctx: DraftContext, key: string) => ctx.directory.find(m => m.actor_key === key)?.display_name || "";
+/** The requester's own account, or a second account of the same person. */
+export const isRequester = (ctx: DraftContext, key = "") => key !== "" && samePerson({ key, name: memberName(ctx, key) }, ctx.actor);
+/** Everyone who may sign in this role for this requester. */
+export const signersFor = (ctx: DraftContext, role: PermitRole) => ctx.directory.filter(m => m.role === role && !isRequester(ctx, m.actor_key));
 /** Approvers for the request. Roles in "choose" cannot come from the area: it is typed by hand, its signer left, or is the requester. */
 export function draftApprovers(d: Draft, roles: PermitRole[], ctx: DraftContext) {
   const area = ctx.locations.find(l => l.id === d.area), approvers: Partial<Record<PermitRole, string>> = {}, choose: PermitRole[] = [];
   for (const role of roles) {
     const fixed = role === "project_manager" ? undefined : area?.[role];
-    if (fixed && fixed !== ctx.actor.key && isMember(ctx, role, fixed)) { approvers[role] = fixed; continue; }
-    const others = [...new Set(ctx.directory.filter(m => m.role === role && m.actor_key !== ctx.actor.key).map(m => m.actor_key))];
+    if (fixed && !isRequester(ctx, fixed) && isMember(ctx, role, fixed)) { approvers[role] = fixed; continue; }
+    const others = [...new Set(signersFor(ctx, role).map(m => m.actor_key))];
     const picked = d.approvers[role];
     if (picked && others.includes(picked)) approvers[role] = picked;
     else if (others.length === 1 && (area || d.area === OTHER_AREA)) approvers[role] = others[0];
@@ -137,7 +143,7 @@ export function draftIssues(d: Draft, ctx: DraftContext, now = Date.now()): Perm
     out.splice(Math.min(2, out.length), 0, { step: "work", id: whole ? "f-to" : "f-from", label: whole ? "เวลาเลิกต้องหลังเวลาเริ่ม" : "เวลาเริ่มและเวลาเลิก" });
   }
   for (const code of d.paper) out.unshift({ step: "work", id: "f-types", label: `${RISK_TYPES.find(r => r.code === code)?.name || code} ยังส่งในระบบไม่ได้` });
-  if (data.location) for (const i of approverIssues(data, ctx.actor.key)) out.push({ step: "work", id: `f-${i.role}`, label: i.label });
+  if (data.location) for (const i of approverIssues(data, ctx.actor, key => memberName(ctx, key))) out.push({ step: "work", id: `f-${i.role}`, label: i.label });
   const order = (s: string) => (s === "work" ? 0 : s === "crew" ? 1 : 2);
   return out.sort((a, b) => order(a.step) - order(b.step));
 }

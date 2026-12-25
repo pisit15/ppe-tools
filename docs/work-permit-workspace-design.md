@@ -22,6 +22,7 @@ Redesigned 25 Dec 2026. The first screen answers two questions: what is waiting 
 - **One list of what is missing.** `permitIssues()` in `src/lib/permit/readiness.ts` serves the form and the server. Do not add a rule to only one of them.
 - **Status and turn.** `codeOf()` and `turnOf()` in `src/lib/permit/board.ts` decide what is shown and whose turn it is. The database builds the same row in `wp_permit_row()`; `tests/permit-api.test.cjs` compares the two.
 - **Signatures.** The drawing may be remembered on the signer's own device and is removed on sign-out. The confirmation is never remembered, and starts again when the permit changes while it is open.
+- **Two accounts, one person.** Many people have a company account from eashe.org and a personal EA SHE Tools account under the same name; the password they type decides which one they are in. `src/lib/permit/people.ts` tells them apart on screen, and "somebody else has to sign" is checked by person, not by account.
 - **Drafts.** Kept on the device at every change; the server gets a copy when the requester changes step, attaches a file or leaves, because each stored version is an audit event. A copy never replaces a request that has not been stored.
 - **Copies.** Answers from another edition of a form are never carried over as safety decisions, and a copy asks for the hazards again.
 - **Privacy.** Requester accounts read their own permits only. Clash warnings give them the time and kind of work; contractor accounts do not get the job title.

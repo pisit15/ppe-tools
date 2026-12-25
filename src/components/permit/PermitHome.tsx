@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { CODE_LABELS, CODE_RANK, codeOf, PERMIT_CODES, overlaps, returned, turnOf, waited, type PermitCode, type PermitTurn } from "@/lib/permit/board";
 import { GENERAL_CODE, riskNames } from "@/lib/permit/form-meta";
+import { accountLabel, samePerson } from "@/lib/permit/people";
 import { addDays, bkkDay, bkkTime, DAY, dayName, dayStart, HOUR, isDay, lasting, longDay, MINUTE, span } from "@/lib/permit/time";
 import type { PermitRow } from "@/lib/permit/types";
 import { Icon, PATHS, usePermitTools } from "./ui";
@@ -52,6 +53,8 @@ export default function PermitHome({ rows, loaded, day, onDay, todo, onOpen, onN
   const hours = Array.from({ length: Math.ceil((h1 - h0) / step) }, (_, i) => h0 + i * step).filter(h => !nowOn || Math.abs(h - nowHour) > (h1 - h0) * 0.16);
 
   const ready = locations.some(l => l.active) && templates.some(t => t.active) && directory.some(m => m.role === "area_owner") && directory.some(m => m.role === "safety");
+  // Signed in with the account that has no rights here, while the same person's other account has them.
+  const twin = actor.contractor || directory.some(m => m.actor_key === actor.key) ? undefined : directory.find(m => samePerson({ key: m.actor_key, name: m.display_name }, actor));
   function holder(p: PermitRow): [string, string] {
     const c = codeOf(p, now), turn = turnOf(p, now, nameOf), w = lasting(waited(p, now));
     switch (c) {
@@ -97,6 +100,7 @@ export default function PermitHome({ rows, loaded, day, onDay, todo, onOpen, onN
       <div className="wp-seg" role="group" aria-label="วัน">{[today, addDays(today, 1)].map((d, i) => <button type="button" key={d} className={day === d ? "on" : ""} aria-pressed={day === d} onClick={() => { onDay(d); setFilter(""); }}>{i ? "พรุ่งนี้" : "วันนี้"} {longDay(d, today)}</button>)}
         <label className={`wp-date${otherDay ? " on" : ""}`}>{otherDay ? longDay(day, today) : "วันอื่น"}<input type="date" aria-label="เลือกวันอื่น" value={day} onChange={e => { if (isDay(e.target.value)) { onDay(e.target.value); setFilter(""); } }} /></label></div>
       <span className="wp-grow" /><button type="button" className="wp-btn pri" onClick={onNew}><Icon d={PATHS.plus} />ขอใบอนุญาต</button></header>
+    {twin && <div className="wp-warn" role="status"><Icon d={PATHS.warn} size={20} /><div><b>สิทธิ์ลงนามของคุณอยู่ที่{accountLabel(twin.actor_key)}</b><div>ตอนนี้คุณเข้าด้วย{accountLabel(actor.key)} จึงยังเซ็นไม่ได้ ออกจากระบบแล้วเข้าใหม่ด้วยรหัสผ่านของ{accountLabel(twin.actor_key)} หรือให้ผู้ดูแล Work Permit ย้ายสิทธิ์มาบัญชีนี้</div></div></div>}
     {!ready && <div className="wp-warn" role="status"><Icon d={PATHS.warn} size={20} /><div><b>ระบบของบริษัทนี้ยังเตรียมไม่ครบ</b><div>{manager ? "ต้องมีผู้ลงนาม พื้นที่ และแบบฟอร์มที่เปิดใช้ก่อน จึงจะส่งคำขอได้" : "กรอกร่างไว้ก่อนได้ จะส่งได้เมื่อผู้ดูแล SHE ตั้งค่าเสร็จ"}</div>{manager && <button type="button" className="wp-lnk" onClick={onSetup}>ไปหน้าตั้งค่า</button>}</div></div>}
     <div className="wp-todo">
       <section className="wp-card" aria-labelledby="h-todo"><h2 id="h-todo">รอคุณ<span className="wp-cnt">{todo.length}</span></h2>

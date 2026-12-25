@@ -146,7 +146,7 @@ display:flex;min-height:100vh;background:var(--bg);color:var(--ink);font:400 15p
 .wp-su-n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:var(--ambbg);color:var(--amb)}.wp-su-n.ok{background:var(--grnbg);color:var(--grn)}
 .wp-su-b{padding:0 18px 18px;display:flex;flex-direction:column;gap:14px}
 .wp-cbx{display:grid;place-items:center;min-height:44px;cursor:pointer}.wp-t.tc td{padding:2px 4px}.wp-cb{width:22px;height:22px;margin:0;accent-color:#4E79A7}
-.tc :is(th,td):not(:first-child){text-align:center}
+.tc :is(th,td):not(:first-child){text-align:center}.wp-cbl{display:none}
 @media (max-width:1280px){.wp-two{grid-template-columns:minmax(0,1fr)}.wp-src{order:-1}.wp-rowg{grid-template-columns:minmax(150px,1fr) minmax(150px,1.2fr) 96px 128px;gap:0 12px}.wp-bd-h,.wp-grp{grid-template-columns:112px minmax(0,1fr)}}
 @media (max-width:1000px){.wp-app{flex-direction:column}.wp-nav{width:auto;position:sticky;top:0;z-index:20}.wp-nav-in{position:static;min-height:0;flex-direction:row;align-items:center;padding:6px 10px;gap:2px;flex-wrap:wrap}.wp-nav-back{padding:0 6px;font-size:0;gap:0;min-width:36px;justify-content:center}.wp-co{display:none}.wp-nv{width:auto;min-height:44px;padding:0 11px}.wp-nv b{margin-left:0}.wp-me{margin-left:auto;margin-top:0;width:auto;min-height:44px;padding:4px}.wp-me span.wp-mt{display:none}.wp-menu{width:100%;order:5;box-shadow:none}
 .wp-pv{grid-template-columns:minmax(0,1fr)}.wp-hzs{grid-template-columns:repeat(4,minmax(0,1fr))}.wp-side{position:static}}
@@ -157,6 +157,8 @@ display:flex;min-height:100vh;background:var(--bg);color:var(--ink);font:400 15p
 .wp-ti{flex-wrap:wrap;padding:11px 14px}.wp-ti>div{flex:1 1 100%}.wp-ti .wp-btn{flex:1;min-height:44px}.wp-ti.in1{flex-wrap:nowrap}.wp-ti.in1>div{flex:1}.wp-ti.in1 .wp-btn{flex:none;padding:4px 12px}
 .wp-cell{flex:0 0 auto;padding:9px 14px}
 .wp-bd-h{display:none}.wp-grp{display:block;padding:0}.wp-ga{display:flex;flex-wrap:wrap;gap:0 10px;align-items:baseline;padding:12px 14px 2px}.wp-ga small{margin:0}.wp-rowg{grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;padding:8px 14px 12px}.wp-rw .wp-c1{grid-area:1/1}.wp-rw .wp-c3{grid-area:1/2;align-self:start}.wp-rw .wp-c2{grid-area:2/1/auto/3}.wp-rw .wp-c4{grid-area:3/1/auto/3;display:flex;gap:8px;align-items:baseline}
+/* Signers on a phone: the name on its own line, each box with its role under it. */
+.wp-t.tc,.wp-t.tc tbody{display:block}.wp-t.tc thead{display:none}.wp-t.tc tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 4px;padding:10px 0;border-bottom:1px solid var(--hair)}.wp-t.tc :is(td,th){padding:0;border:0}.wp-t.tc th{grid-column:1/-1}.wp-cbl{display:block;font-size:13px;line-height:1.3;color:var(--sub)}
 .wp-t.stack,.wp-t.stack tbody{display:block}.wp-t.stack thead{display:none}.wp-t.stack tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;padding:10px 14px;border-bottom:1px solid var(--hair)}.wp-t.stack :is(td,th){padding:0;border:0}.wp-t.stack .h5{display:none}.wp-t.stack tr{position:relative}.wp-t.stack .wp-ttl::after{content:'';position:absolute;inset:0}.wp-t.stack .full{grid-column:1/-1}
 .wp-box{padding:16px 14px;gap:18px}.wp-tiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.wp-tile{padding:10px;min-height:72px;gap:8px}
 .wp-hzs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.wp-hz{flex-direction:row;text-align:left;min-height:68px;padding:8px 22px 8px 8px;gap:8px;font-size:15px;line-height:1.3}.wp-hz .wp-tag{top:-6px;right:-4px}

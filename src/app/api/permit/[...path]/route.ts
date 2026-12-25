@@ -30,6 +30,8 @@ import {
   validateTemplate,
 } from "@/lib/permit/validation";
 import { event, transition } from "@/lib/permit/workflow";
+import { approverIssues } from "@/lib/permit/readiness";
+import { samePerson } from "@/lib/permit/people";
 import { PERMIT_SEEDS } from "@/lib/permit/catalog";
 import { AMT_V2_SEEDS } from "@/lib/permit/amt-forms";
 import { templateReplacementSnapshot } from "@/lib/permit/template-upgrade";
@@ -240,11 +242,13 @@ async function handle(req: NextRequest, context: Context) {
                 return (r.data || []).map((r) => ({
                   key: `${table}:${r.id}`,
                   name: r.username,
+                  username: r.username,
                 }));
               }
               return (data || []).map((r) => ({
                 key: `${table}:${r.id}`,
                 name: r.display_name || r.username,
+                username: r.username,
               }));
             },
           ),
@@ -312,9 +316,13 @@ async function handle(req: NextRequest, context: Context) {
         if(!members.data?.some(m=>m.actor_key===key&&m.role===role))throw new AccessError("กำหนดสิทธิ์ผู้ลงนามก่อนผูกพื้นที่",400);
         return key;
       };
+      const person=(key:string)=>({key,name:String(members.data?.find(m=>m.actor_key===key)?.display_name||"")});
+      const different=(owner:string,safety:string)=>{
+        if(samePerson(person(owner),person(safety)))throw new AccessError("เจ้าของพื้นที่กับ จป. ต้องเป็นคนละคน",400);
+      };
       const failed=(e:{code?:string})=>{
         if(e.code==="23505")return new AccessError("พื้นที่ชื่อนี้มีอยู่แล้ว",409);
-        if(e.code==="23514")return new AccessError("เจ้าของพื้นที่กับ จป. ต้องเป็นคนละบัญชี",400);
+        if(e.code==="23514")return new AccessError("เจ้าของพื้นที่กับ จป. ต้องเป็นคนละคน",400);
         return e;
       };
       if(method==="PATCH") {
@@ -323,13 +331,18 @@ async function handle(req: NextRequest, context: Context) {
         if(b.area_owner!==undefined)patch.area_owner=signer("area_owner",b.area_owner);
         if(b.safety!==undefined)patch.safety=signer("safety",b.safety);
         if(!Object.keys(patch).length)throw new AccessError("ข้อมูลพื้นที่ไม่ถูกต้อง",400);
+        if(patch.area_owner||patch.safety){
+          const now=await db.from("wp_locations").select("area_owner,safety").in("id",ids).eq("company_id",company);
+          if(now.error)throw now.error;
+          for(const x of now.data||[])different(String(patch.area_owner||x.area_owner),String(patch.safety||x.safety));
+        }
         const r=await db.from("wp_locations").update(patch).in("id",ids).eq("company_id",company).select("*");
         if(r.error)throw failed(r.error);if(!r.data?.length)throw new AccessError("ไม่พบพื้นที่",404);return response({data:r.data});
       }
       const names=[...new Set((Array.isArray(b.names)?b.names:[b.name]).map((n)=>text(n??"","ชื่อพื้นที่",200)))];
       if(!names.length||names.length>100)throw new AccessError("เพิ่มพื้นที่ได้ครั้งละ 1–100 แห่ง",400);
       const area_owner=signer("area_owner",b.area_owner),safety=signer("safety",b.safety);
-      if(area_owner===safety)throw new AccessError("เจ้าของพื้นที่กับ จป. ต้องเป็นคนละบัญชี",400);
+      different(area_owner,safety);
       const department=text(b.department||"","แผนก",200,false);
       const r=await db.from("wp_locations").insert(names.map((name)=>({company_id:company,name,department,area_owner,safety}))).select("*");
       if(r.error)throw failed(r.error);
@@ -659,6 +672,8 @@ async function handle(req: NextRequest, context: Context) {
           .select("*")
           .eq("company_id", company);
         if (members.error) throw members.error;
+        const [conflict] = approverIssues(existing.data, actor, (key) => String(members.data?.find((m) => m.actor_key === key)?.display_name || ""));
+        if (conflict) throw new AccessError(conflict.label, 400);
         for (const role of requiredRoles(existing.data)) {
           const key = existing.data.approvers[role];
           if (
