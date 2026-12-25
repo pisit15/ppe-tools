@@ -218,7 +218,7 @@ export default function StockOutPage() {
         <p className="text-sm mt-1" style={{ color: VIZ.lightText }}>บันทึกการเบิกหรือยืม PPE สำหรับพนักงาน</p>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* ── Form (2 cols) ── */}
         <div className="lg:col-span-2">
           <div className="bg-white rounded-xl p-5" style={{ border: '1px solid #f0f0f0' }}>

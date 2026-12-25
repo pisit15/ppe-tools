@@ -113,6 +113,16 @@ test('phones get four tabs and a sheet with the rest', async ({ page }) => {
   await expect(page).toHaveURL(/\/ppe\?company_id=bbb$/);
 });
 
+test('the two forms on the phone tabs fit the screen with long product names in the latest list', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockPPE(page, [{ id: 'long', name: 'ถุงมือนีโอพรีนกันสารเคมี หนา 0.75mm (30 mil) สำหรับงานล้างถังและเปลี่ยนถ่ายน้ำยา (Size L)', stock: 5, moves: [['2026-12-01', 3], ['2026-12-02', 8, 'stock_in']] }]);
+  for (const path of ['stock-out', 'stock-in']) {
+    await page.goto(`/ppe/${path}?company_id=aab`);
+    await expect(page.getByText(/^ถุงมือนีโอพรีน/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
+  }
+});
+
 test('a manager of one company sees its name instead of a choice', async ({ page }) => {
   await mockPPE(page, items, { user: { id: 'm', username: 'manager-aab', role: 'manager', companyId: 'aab', companyName: 'AAB', displayName: 'ผู้ดูแล คลัง' } });
   await page.goto('/ppe');

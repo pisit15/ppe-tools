@@ -258,7 +258,7 @@ function Stock({ company, ownName }: { company: string; ownName: string }) {
               : <StockList rows={rows.slice(0, view.limit)} context={context} openId={openId} onOpen={open} detail={panel} />}
             {more > 0 && <div className="border-t border-[#E6E9ED] p-2.5 text-center"><button type="button" onClick={() => setChosen({ ...view, limit: view.limit + MORE_ROWS })} className={button}>{more <= MORE_ROWS ? `ดูอีก ${numberText(more)} รุ่น` : `ดูอีก ${MORE_ROWS} จาก ${numberText(more)} รุ่น`}</button></div>}
           </section>
-          {beside && panel && <aside aria-label="รายละเอียดสินค้า" className="sticky top-6 max-h-[calc(100dvh-48px)] w-[380px] shrink-0 overflow-y-auto overscroll-contain rounded-[10px] border border-[#C3CAD2] px-4 pb-4 pt-3.5">{panel}</aside>}
+          {beside && panel && <aside aria-label="รายละเอียดสินค้า" className="sticky top-6 max-h-[calc(100dvh-48px)] w-[380px] shrink-0 overflow-y-auto overscroll-contain rounded-[10px] [scrollbar-width:thin] border border-[#C3CAD2] px-4 pb-4 pt-3.5">{panel}</aside>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {view.shown !== 'off' && offCount > 0 && <button type="button" onClick={() => show({ shown: 'off', query: view.query })} className={`min-h-10 rounded px-1 text-[#2F5B88] underline-offset-[3px] hover:underline ${press}`}>ดูที่ปิดใช้งานแล้ว {numberText(offCount)} รายการ</button>}
