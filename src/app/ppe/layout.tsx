@@ -38,7 +38,7 @@ export default function PPELayout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className={`flex min-h-screen min-w-0 flex-col md:flex-row ${pathname === '/ppe' ? 'bg-white' : 'bg-gray-50'}`}>
+    <div className={`flex min-h-screen min-w-0 flex-col md:flex-row ${pathname === '/ppe' || pathname === '/ppe/reports' ? 'bg-white' : 'bg-gray-50'}`}>
       <PPEMenu />
       {/* On phones the tab bar covers the bottom of the page. */}
       <main id="ppe-main-content" className={`min-w-0 flex-1 ${user.ppeRole === 'requester' ? '' : 'pb-20 md:pb-0'}`}>

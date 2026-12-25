@@ -14,7 +14,7 @@ function load(name) {
   mod._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}}).outputText,file);
   return mod.exports;
 }
-const {usageRows,usageGroups,usageTotals,reportPeriod}=load('ppe-usage');
+const {usageRows,usageGroups,usageTotals,usageTable,monthsBetween,reportPeriod}=load('ppe-usage');
 const {usageWorkbook}=load('ppe-usage-export');
 const movement=(extra={})=>({company_id:'amt',product_id:'gloves',department:'ฝ่ายผลิต',employee_code:'001',employee_name:'สมชาย',transaction_type:'stock_out',transaction_date:'2026-10-01',quantity:2,unit:'pair',ppe_products:{name:'ถุงมือป้องกันการบาด รุ่น L',unit:'pair'},...extra});
 test('period includes calendar end dates and comparison across years, rejects invalid ranges',()=>{
@@ -66,4 +66,27 @@ test('search and Excel retain exactly the displayed scope, units, full names and
   const formulaRow=[6,7].find(n=>sheet.getCell(n,2).value.startsWith('='));
   assert.equal(sheet.getCell(formulaRow,2).type,ExcelJS.ValueType.String);
   assert.equal(sheet.getCell(formulaRow,2).formula,undefined);
+});
+
+test('the month table adds up to the same totals as the groups, also when searching, and never mixes units',()=>{
+  const moves=[
+    movement(),movement({quantity:3}),movement({transaction_date:'2026-12-31',transaction_type:'borrow',quantity:7}),
+    movement({transaction_date:'2027-01-01',unit:'box',quantity:4}),movement({product_id:'mask',ppe_products:{name:'หน้ากาก',unit:'piece'},unit:'piece',quantity:50,employee_code:'002',employee_name:'สมหญิง'}),
+    movement({department:null,quantity:9}),movement({company_id:'aab',quantity:20}),
+    movement({transaction_type:'stock_in',quantity:100}),movement({transaction_date:'2026-09-30',quantity:100}),movement({transaction_date:'2027-02-01',quantity:100}),
+  ];
+  assert.deepEqual(monthsBetween('2026-10','2027-01'),['2026-10','2026-11','2026-12','2027-01']);
+  const dept=usageTable(moves,[],'2026-10','2027-01','dept');
+  assert.deepEqual(dept.map(r=>[r.company,r.name,r.cells.map(c=>c.count),r.total.count]),[['amt','ฝ่ายผลิต',[3,0,1,1],5],['aab','ฝ่ายผลิต',[1,0,0,0],1],['amt','ไม่ระบุแผนก',[1,0,0,0],1]]);
+  assert.equal(dept[0].often[0],'ถุงมือป้องกันการบาด รุ่น L');
+  const products=usageTable(moves,[],'2026-10','2027-01','product').filter(r=>r.company==='amt');
+  assert.deepEqual(products.map(r=>[r.name,r.unit,r.cells.map(c=>c.quantity)]),[['ถุงมือป้องกันการบาด รุ่น L','คู่',[14,0,7,0]],['หน้ากาก','ชิ้น',[50,0,0,0]],['ถุงมือป้องกันการบาด รุ่น L','กล่อง',[0,0,0,4]]]);
+  for(const view of ['dept','product','emp']) for(const search of ['','หน้ากาก','ฝ่ายผลิต','สมหญิง','ไม่มีจริง']) {
+    const table=usageTable(moves,[],'2026-10','2027-01',view,search);
+    const groups=usageGroups(usageRows(moves,[],'2026-10','2027-01'),view,search);
+    const sum=(list,pick)=>list.reduce((n,x)=>n+pick(x),0);
+    assert.equal(sum(table,r=>r.total.quantity),sum(groups.flatMap(g=>g.rows),r=>r.issued+r.borrowed),view+search);
+    assert.equal(sum(table,r=>r.total.count),sum(groups.flatMap(g=>g.rows),r=>r.entries),view+search);
+    assert.ok(table.every(r=>groups.some(g=>g.key===r.groupKey)&&sum(r.cells,c=>c.count)===r.total.count));
+  }
 });

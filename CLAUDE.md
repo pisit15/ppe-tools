@@ -166,7 +166,7 @@ src/app/ppe/
 ├── employees/page.tsx  # Employee CRUD with department filter cards
 ├── history/page.tsx    # Transaction history with charts & filterable table
 └── reports/
-    ├── page.tsx        # Reports overview with stock summary table
+    ├── page.tsx        # Usage report: departments, products or people by month, detail per cell, Excel
     └── product/page.tsx # Per-product detail report
 
 src/app/api/ppe/
@@ -189,6 +189,7 @@ src/components/
 ├── PPELoginPage.tsx   # PPE login UI
 ├── PPEMenu.tsx        # PPE menu: sidebar on computers, tab bar on phones
 ├── ppe/stock/         # Parts of the stock page
+├── ppe/report/        # Parts of the usage report
 ├── Sidebar.tsx        # Sidebar of Chemical and SHE Workforce
 └── ui/SearchableDropdown.tsx  # Shared searchable dropdown for lists over 20 items
 ```
